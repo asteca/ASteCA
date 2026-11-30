@@ -40,7 +40,7 @@ class Prior:
         overlap ``[min, max]``, or if it has no probability mass in that range
     """
 
-    def __init__(self, names: list[str], entries: list) -> None:
+    def __init__(self, names: list[str], entries: list) -> None:  # noqa: DOC502, RUF100
         self.names = list(names)
         # (kind, low, high, log_norm, logpdf, cdf_lo, cdf_hi, upper_tail, dist)
         self._terms: list[tuple] = []

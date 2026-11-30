@@ -398,6 +398,13 @@ class PersistentSMC:
         :py:func:`_min_steps` for the mean acceptance rate of the steps so far (up to
         ``n_cap_steps`` steps).
 
+        :param state: Walkers (``u, x, logdetj, logl, logp`` arrays), updated in place
+        :type state: dict
+        :param kernel: ``(beta, mu, inv_cov, chol_cov, nu)`` of the t-pCN proposal
+        :type kernel: tuple
+        :param sigma: Initial step size
+        :type sigma: float
+
         :return: Number of steps, final step size, acceptance probabilities of the
             last step, and number of likelihood calls
         :rtype: tuple[int, float, np.ndarray, int]
@@ -446,7 +453,14 @@ class PersistentSMC:
         self, state: dict, kernel: tuple, sigma: float
     ) -> tuple[np.ndarray, int]:
         """One t-pCN Metropolis-Hastings step of all the walkers in ``state``
-        (updated in place). ``kernel`` is ``(beta, mu, inv_cov, chol_cov, nu)``.
+        (updated in place).
+
+        :param state: Walkers (``u, x, logdetj, logl, logp`` arrays), updated in place
+        :type state: dict
+        :param kernel: ``(beta, mu, inv_cov, chol_cov, nu)`` of the t-pCN proposal
+        :type kernel: tuple
+        :param sigma: Step size
+        :type sigma: float
 
         :return: Acceptance probabilities, and number of likelihood calls
         :rtype: tuple[np.ndarray, int]

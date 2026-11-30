@@ -33,7 +33,7 @@ def _format(message, category, filename, lineno, line=None) -> str:
     """Short format for :py:class:`ASteCAWarning`, wrapped at ``WIDTH`` characters;
     the original format for any other warning"""
     if issubclass(category, ASteCAWarning):
-        return textwrap.fill(f"UserWarning: {message}", WIDTH) + "\n"
+        return "\n" + textwrap.fill(f"UserWarning: {message}", WIDTH) + "\n"
     return _formatwarning(message, category, filename, lineno, line)
 
 
