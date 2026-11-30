@@ -371,11 +371,12 @@ Binning
 -------
 
 The cells are defined from the observed photometry when the ``synthcl`` object is
-calibrated. The number of bins in magnitude and in each color is set with Knuth's rule
+calibrated. The number of bins in magnitude and in each color is set from Knuth's rule
 (see `Choosing Histogram Bins
 <https://docs.astropy.org/en/stable/visualization/histogram.html>`_ in the astropy
-documentation), and the bins have equal widths and span the observed range of each
-dimension.
+documentation): one more than the number of bins given by the rule, i.e.: the number
+of bin edges it returns. The bins have equal widths and span the observed range of
+each dimension.
 
 The stars are counted in the cells with cloud-in-cell binning, for both the observed
 and the synthetic clusters: each star is split among the four cells whose centers

@@ -134,8 +134,10 @@ class PersistentSMC:
 
         self.n_active = int(n_active)
         self.n_effective = int(n_effective)
-        # Number of MCMC steps after the logP plateau, and maximum number of steps
-        self.n_steps = int(self.n_dim // 2)
+        # Number of MCMC steps after the logP plateau, and maximum number of steps.
+        # pocoMC uses n_dim // 2, which is 0 for a single parameter: every move would
+        # then end after one step, and the minimum number of steps would never apply
+        self.n_steps = max(1, int(self.n_dim // 2))
         self.n_max_steps = 10 * self.n_steps
         # Hard limit on the number of steps of the moves, whose minimum number of steps
         # can exceed n_max_steps

@@ -437,6 +437,10 @@ def bss_probabilities(
         return bss_probs
 
     for to_c, to_m in zip(to_col, to_mag):
+        # No turn-off point for this model (see turn_off_points()): no BSS region.
+        # A nan magnitude would also keep the loop below from ever finding stars
+        if not (np.isfinite(to_c) and np.isfinite(to_m)):
+            continue
         if manual:
             col_lim = to_c
         else:

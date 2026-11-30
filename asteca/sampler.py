@@ -446,7 +446,7 @@ class Sampler:
           mean that the particles barely moved in the posterior.
         - ``steps``: number of MCMC steps of the last iteration. The MCMC stops
           when the mean log-posterior of the particles no longer increases, or
-          after ``10 * (N // 2)`` steps for ``N`` fitted parameters, but not before
+          after ``10 * max(1, N // 2)`` steps for ``N`` fitted parameters, but not before
           a minimum number of steps set from the acceptance rate (up to three times
           that limit). Reaching the limit means that the particles had not settled.
         - ``no_overlap_frac``: fraction of the log-likelihood evaluations of the run

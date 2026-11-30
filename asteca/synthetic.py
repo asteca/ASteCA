@@ -315,8 +315,8 @@ class Synthetic:
 
         Use the data obtained from your observed cluster, stored in the
         :py:class:`Cluster` object, to calibrate a :py:class:`Synthetic` object.
-        The observed cluster is also binned into a Hess diagram (with Knuth's rule
-        for the number of bins), used by the likelihood of the
+        The observed cluster is also binned into a Hess diagram (with the number of
+        bins set from Knuth's rule, see :ref:`ref_binning`), used by the likelihood of the
         :py:class:`asteca.Sampler` (see :ref:`sampler_module`).
 
         The random values used to generate the synthetic clusters are drawn for the
@@ -576,8 +576,7 @@ class Synthetic:
 
         from .modules.synthetic import likelihood as lh
 
-        # Same synthetic cluster as generate(params); the isochrone (with DR=0) is
-        # used to locate the turn-off point
+        # Same synthetic cluster as generate(params)
         # isochrone, synth_clust = self._synth_one(params, isoch_flag=True)
         _, synth_clust = self._synth_one(params, isoch_flag=False)
 

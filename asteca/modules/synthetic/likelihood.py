@@ -23,8 +23,9 @@ _GRID_KERNEL_CUT = 7.0
 def hess_bin_edges(mag: np.ndarray, colors: list[np.ndarray]) -> tuple[list, list]:
     """Calculate bin edges for the Hess diagram.
 
-    The number of bins in magnitude and in each color is set with Knuth's rule (see
-    ``astropy.stats.calculate_bin_edges``), and the bins span the observed range.
+    The number of bins in magnitude and in each color is the number of bin edges
+    given by Knuth's rule (see ``astropy.stats.calculate_bin_edges``), i.e.: one
+    more than the number of bins of the rule, and the bins span the observed range.
 
     :param mag: Array of magnitudes.
     :type mag: np.ndarray
@@ -166,7 +167,7 @@ def no_overlap_dist(
     In that case the likelihood is constant (``min_lkl``) no matter where the
     synthetic stars are. When most of the models sampled from the priors are in this
     situation (e.g.: small clusters in a small region of the CMD) this tie stalls
-    the optimizer (pyABC's epsilon stays at 1). To break the tie, a penalty based on
+    the sampler (all those models have the same likelihood). To break the tie, a penalty based on
     the photometric distance between the synthetic and observed clusters is added to
     the 'no match' distance of ``1``. This "pulls" the solution towards the region of
     the CMD where the observed cluster is located. The penalty is only applied to the
