@@ -239,8 +239,9 @@ def stellar_masses(
     :param sampled_synthcls: Sampled synthetic cluster data.
     :type sampled_synthcls: list
 
-    :return: Primary and secondary mass values (median + stddev), a mask for
-        NaN values, and secondary masses assigned across all sampled models.
+    :return: Primary and secondary mass values (median + stddev), the mask of the
+        stars with invalid (``nan``) photometry, and secondary masses assigned across
+        all sampled models.
     :rtype: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]
     """
 
@@ -254,20 +255,15 @@ def stellar_masses(
     obs_phot = np.array([cluster_mag, *cl_colors])
     obs_e_phot = np.array([cluster_e_mag, *cl_e_colors])
 
-    # Identify stars with invalid photometry or uncertainties
-    nan_msk = np.any(~np.isfinite(obs_phot), axis=0)
-    nan_msk |= np.any(
-        (~np.isfinite(obs_e_phot)) | (obs_e_phot <= 0.0),
-        axis=0,
-    )
+    # Identify stars with invalid photometry (as in Synthetic.calibrate(); the
+    # per-star uncertainties are not used to match the stars, only their median below)
+    valid_msk = np.all(np.isfinite(obs_phot), axis=0)
 
-    # Representative uncertainty for each photometric dimension.
-    # Use the median to avoid a few poorly measured stars dominating.
-    valid_msk = ~nan_msk
-    phot_scales = np.nanmedian(
-        np.where(valid_msk, obs_e_phot, np.nan),
-        axis=1,
-    )
+    # Representative uncertainty for each photometric dimension, from the valid
+    # uncertainties of the stars with valid photometry. Use the median to avoid a few
+    # poorly measured stars dominating.
+    e_ok = valid_msk & np.isfinite(obs_e_phot) & (obs_e_phot > 0.0)
+    phot_scales = np.nanmedian(np.where(e_ok, obs_e_phot, np.nan), axis=1)
     # Protect against pathological cases.
     phot_scales[~np.isfinite(phot_scales) | (phot_scales <= 0.0)] = 1.0
     # Normalize observed photometry
@@ -320,7 +316,7 @@ def stellar_masses(
     m2_med = np.minimum(m1_med, m2_med)
 
     # m2_obs is used to compute the binary probability per observed star
-    return m1_med, m1_std, m2_med, m2_std, nan_msk, m2_obs
+    return m1_med, m1_std, m2_med, m2_std, ~valid_msk, m2_obs
 
 
 def binary_probabilities(m2_obs: np.ndarray) -> np.ndarray:

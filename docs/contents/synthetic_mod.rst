@@ -84,7 +84,7 @@ Binary systems
 The ``gamma`` argument (:math:`\gamma`) defines the distribution of the mass ratio for
 the binary systems. The mass ratio is the ratio of secondary masses (:math:`m_2`)
 to primary masses (:math:`m_1`) in binary systems, written as
-:math:`q=m_2/m_1\,(<=1)`. As with the IMF, the :math:`q` distribution is fixed, not
+:math:`q=m_2/m_1\,(\leq 1)`. As with the IMF, the :math:`q` distribution is fixed, not
 fitted, to improve the performance. The :math:`q` distribution is usually defined
 as a power-law, where ``gamma`` or :math:`\gamma` is the exponent or power:
 
@@ -98,19 +98,33 @@ of the system (this dependence is only true for the `Duchene & Kraus (2013)`_
 distribution, see below).
 
 The default selection is ``gamma=D&K``, with ``D&K`` meaning the primary mass-dependent
-distribution by `Duchene & Kraus (2013)`_ (see their Table 1 and Figure 3).
+distribution by `Duchene & Kraus (2013)`_ (see their Table 1 and Figure 3). Their
+exponents are given for ranges of primary masses: :math:`\gamma=4.2` below
+:math:`0.1\,M_{\odot}`, :math:`0.4` for :math:`0.1-0.6\,M_{\odot}`, :math:`0.3` for
+:math:`0.6-1.4\,M_{\odot}`, :math:`-0.5` for :math:`1.4-6.5\,M_{\odot}`, and :math:`0`
+(uniform) above :math:`6.5\,M_{\odot}`. To avoid the jumps in the mass ratios (and in
+the photometry of the binary systems) of an exponent that changes abruptly at the limits
+of these ranges, ASteCA places each value at the center of its range in
+:math:`\log_{10}(m_1)` (at :math:`0.1\,M_{\odot}` for the lowest range):
+:math:`0.1, 0.245, 0.917, 3.02` and :math:`10.2\,M_{\odot}`, and interpolates
+:math:`\gamma` linearly in :math:`\log_{10}(m_1)` between them (it is constant below the
+first and above the last). The exponent then differs from the tabulated value inside
+each range, e.g.: :math:`\gamma\approx2.5` for :math:`m_1=0.15\,M_{\odot}`.
 The user can also select between the two distributions by `Fisher et al. (2005)`_ (stepped
 ``gamma=fisher_stepped`` and peaked ``gamma=fisher_peaked``, see their Table 3)
 and `Raghavan et al. (2010)`_ (``gamma=raghavan``, see their Fig 16, left).
-In practice they all look somewhat similar, as shown in the figure below for a
-random IMF mass sampling.
+The figure below shows them, with the primary masses of the ``D&K`` distribution drawn
+from the default IMF (``chabrier_2014``).
 
 .. figure:: ../_static/qdist_mass.webp
     :align: center
 
-The Fisher distributions (top row) favor :math:`q` values closer to unity (i.e.:
-secondary masses that are similar to the primary masses), while the Raghavan and
-Duchene & Kraus distributions (bottom row) look a bit more uniform.
+The Fisher distributions (top row) favor :math:`q` values close to unity (i.e.:
+secondary masses that are similar to the primary masses), the Raghavan distribution
+(bottom row) is closer to uniform except for its peak at :math:`q\approx1`, and the
+Duchene & Kraus distribution (bottom row) increases steadily towards :math:`q=1`, as
+most of the primary masses drawn from the IMF are below :math:`0.6\,M_{\odot}`, where
+its exponent is largest.
 
 The user can also select a float value for ``gamma``, which will be used as an
 exponent in the power-law function :math:`f(q) \approx q^{\gamma}`. The figure below
@@ -168,7 +182,7 @@ as the extinction coefficients are already defined for Gaia's photometry.
     kept fixed, since fitting it would just return its prior. A warning is shown if the
     :py:class:`asteca.Synthetic` object is created with this law and a default
     ``Rv`` value different from ``3.1``. Please read the online documentation and its
-    accompanying articles  to learn more about this law's limitations.
+    accompanying articles to learn more about this law's limitations.
 
 The figure below shows a comparison of the extinction laws implemented in **ASteCA**.
 Left panel: the ``CCMO`` law showing the normalized extinction curve
@@ -201,8 +215,9 @@ The ``DR_distribution`` argument selects the model used for the differential
 reddening (assuming :math:`DR>0`, see Section :ref:`ref_generating`). It accepts one
 of two string values: ``foreground`` (the default) or ``internal``. The model can be
 changed at any time by setting the ``DR_distribution`` attribute of the object,
-without creating or calibrating and by :py:class:`asteca.Sampler`, so
-the fit and the properties derived from it always use the same model. For example, to
+without re-creating or re-calibrating it. It is used by all the methods that generate
+synthetic clusters and by :py:class:`asteca.Sampler`, so the fit and the properties
+derived from it always use the same model. For example, to
 fit the same observed cluster with both models:
 
 .. code-block:: python
@@ -224,7 +239,7 @@ absorption in the cluster and :math:`A_V + DR` the maximum. Every star has
 :math:`A_V \le A_i \le A_V + DR`.
 
 The models differ only in how :math:`f_i` is distributed. That distribution models
-the geometry of the dust, which in turn sets what :math:`DR` mean physically.
+the geometry of the dust, which in turn sets what :math:`DR` means physically.
 The figure below shows the geometry of the two models.
 
 .. figure:: ../_static/dr_models_geometry.webp
@@ -465,7 +480,7 @@ The four intrinsic parameters used to generate a stellar cluster are: metallicit
 and total fraction of binary systems (controlled by two parameters).
 
 The metallicity, ``met``, can be modeled either as ``z`` or (logarithmic) ``FeH`` as
-explained in the  section :ref:`isochrones_module`. The age parameter, ``loga``, is
+explained in the section :ref:`isochrones_module`. The age parameter, ``loga``, is
 modeled as the logarithmic age. The valid ranges for the metallicity and the logarithmic
 age are inherited from the theoretical isochrone(s) loaded in the
 :py:class:`asteca.Isochrones` object.
@@ -559,7 +574,9 @@ fundamental parameters (the parameters not included take the default values of t
 
 .. code-block:: python
 
-    isoch_arr = synthcl.get_isochrone(params)
+    # Same number of stars as the synthetic cluster generated above (only used if
+    # synthcl was not calibrated, see below)
+    isoch_arr = synthcl.get_isochrone(params, N_stars=2000)
 
     # Plot the isochrone over the synthetic cluster's CMD
     plt.scatter(synth_clust[1], synth_clust[0], s=5)
@@ -575,9 +592,10 @@ edge of the cluster). It contains only single systems.
 
 The upper end of the isochrone is cut so that it matches the synthetic cluster
 generated with these parameters: the maximum mass is the one for which the brightest
-point of the isochrone is closest to the brightest synthetic star. This removes the
-massive, short lived end of the track that is rarely populated when a finite number of
-stars is sampled from the IMF. If the :obj:`synthcl` object was calibrated (see
+point of the isochrone is closest to the brightest synthetic star, searched among the
+95th to 100th percentiles (in steps of 0.5) of the masses of the synthetic stars. This
+removes the massive, short lived end of the track that is rarely populated when a
+finite number of stars is sampled from the IMF. If the :obj:`synthcl` object was calibrated (see
 :ref:`ref_calibrating`), the synthetic cluster used for this cut has the number of
 stars, the maximum magnitude, and the photometric uncertainties of the observed cluster;
 otherwise it has ``N_stars`` stars (``1000`` by default). The other arguments are:
@@ -1100,7 +1118,7 @@ several parts, as follows:
 
     M_{i} = M_{a} + \Delta M_{evol}(t) + \Delta M_{dyn}(t)
 
-where :math:`M_{a}` is the actual mass, and  :math:`\Delta M_{evol}(t)` & 
+where :math:`M_{a}` is the actual mass, and :math:`\Delta M_{evol}(t)` & 
 :math:`\Delta M_{dyn}(t)` are the masses **lost** via stellar evolution and
 dynamical effects (or *dissolution*), respectively. The actual mass :math:`M_{a}` can be
 further split as:

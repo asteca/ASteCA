@@ -439,7 +439,8 @@ class Synthetic:
 
         The ``params`` dictionary can include values for all or some of the parameters.
         E.g. of a dictionary with some fundamental parameters:
-        ``params = {met: 0.0152, loga: 8.1, Av: 0.2, DR: 0., Rv: 3.1, dm: 9.7}``
+        ``params = {"met": 0.0152, "loga": 8.1, "Av": 0.2, "DR": 0.0, "Rv": 3.1,
+        "dm": 9.7}``
         If no ``params`` dictionary is given, an empty one is used and the default values
         defined in the :py:class:`Synthetic` object are used to generate the synthetic
         cluster.
@@ -495,7 +496,7 @@ class Synthetic:
         :return: Returns a ``np.array`` containing a synthetic cluster
             with the data ``[mag, c1, (c2), mass, mass_b]``, where ``mag`` is
             the magnitude, ``c1`` is the color, ``c2`` is the optional second color,
-            and ``mass, mass_b`` are the masses of the single and secondary components
+            and ``mass, mass_b`` are the masses of the primary and secondary components
             of the binary systems, respectively (if generated). If the system is a
             single star, then ``mass_b==np.nan``. If ``batch=True``, a list with one
             such array per model.
@@ -753,6 +754,9 @@ class Synthetic:
 
         :raises ValueError:
             - If the `calibrate()` method was not previously called
+            - If ``model`` contains unknown parameters or invalid values (as the
+              parameters of :py:meth:`generate`), or ``model_std`` contains unknown
+              parameters or values that are not finite and ``>=0``
             - If ``color_idx`` is not ``0``, or ``1`` with a second color defined
             - If ``turn_off`` does not contain four values or has negative STDDEVs,
               or ``galaxy_potential`` or ``disruption`` contain unknown keys
@@ -773,8 +777,22 @@ class Synthetic:
         from .modules.synthetic import cluster_mass as cm
         from .modules.synthetic import precompute as pre
         from .modules.synthetic import stellar_stats as sst
+        from .modules.synthetic.engine import FULL_PARAMS
 
-        # Check the arguments before generating the synthetic clusters
+        # Check the arguments before generating the synthetic clusters. The means
+        # pass the same checks as the parameters of generate(), and the STDDEVs must
+        # be finite values >= 0
+        self._engine.validate_params(model)
+        unknown = model_std.keys() - set(FULL_PARAMS)
+        if unknown:
+            raise ValueError(
+                f"Parameter(s) {sorted(unknown)} in 'model_std' not recognized"
+            )
+        bad_std = [k for k, v in model_std.items() if not (np.isfinite(v) and v >= 0)]
+        if bad_std:
+            raise ValueError(
+                f"The STDDEVs in 'model_std' must be finite values >= 0: {bad_std}"
+            )
         self._check_color_idx(color_idx)
         if turn_off is not None:
             if len(turn_off) != 4:

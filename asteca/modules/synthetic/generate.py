@@ -119,7 +119,7 @@ def synth_one(
         an empty array is returned instead of the isochrone.
         The synthetic array contains the data ``[mag, c1, (c2), mass, mass_b]``,
         where ``mag`` is the magnitude, ``c1`` is the color, ``c2`` is the
-        optional second color, and ``mass, mass_b`` are the masses of the single
+        optional second color, and ``mass, mass_b`` are the masses of the primary
         and secondary components of the binary systems, respectively
         (if generated). If the system is a single star, then ``mass_b==np.nan``.
     :rtype: tuple[np.ndarray, np.ndarray]
@@ -642,14 +642,14 @@ def isochrone_at_met_age(
 
     theor_tracks = [m1, m2, .., mN]
     mX = [age1, age2, ..., ageM]
-    ageX = [mag, c1, (c2), M_ini, M_b, magb, c1b, (c2b)]
+    ageX = [mag, c1, (c2), M_ini, f1, (f2)]
     where:
     mag:  magnitude
     cX:  colors
     M_ini: initial mass
-    M_b:  binary masses
-    magb: binary magnitude
-    cXb: colors with the binary data
+    fX:  magnitude of the first filter of each color (see
+         precompute.add_color_filters), used for the photometry of the binary
+         systems
 
     It is important that the returned isochrone is a *copy* of the
     theor_tracks[mx][ax] array if no averaging is done. Otherwise the
@@ -1508,7 +1508,7 @@ def assign_binaries(
     binary systems.
 
     Each star is a binary system with probability ``alpha + beta / (1 + 1.4 / m1)``
-    (Offner et al. 2022; Fig 1 (left), Table 1), with ``m1`` its (primary) mass. The
+    (Offner et al. 2023; Fig 1 (left), Table 1), with ``m1`` its (primary) mass. The
     mass ratio ``q`` of each binary system is obtained from its own uniform random
     value and its primary mass (see :py:func:`precompute.binary_tables`), and the
     secondary mass ``m2 = q * m1`` is interpolated linearly in the full isochrone
