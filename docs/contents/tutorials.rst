@@ -26,7 +26,7 @@ currently require manual input or external estimation.
 
 
 The :ref:`membership_ntbk` notebook serves as a practical guide to applying the
-:py:meth:`asteca.Membership.fastmp` membership probability estimation method. It
+:py:meth:`asteca.Cluster.fastmp` membership probability estimation method. It
 highlights its data requirements (proper motions and parallax) and the necessary
 preliminary parameter estimations (center and ``N_cluster``), concluding with the
 selection of the most likely members and a plot of their membership probabilities.

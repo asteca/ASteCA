@@ -16,7 +16,6 @@ their functionalities:
 
    isochrones_mod
    cluster_mod
-   membership_mod
    synthetic_mod
    sampler_mod
 

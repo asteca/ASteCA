@@ -45,9 +45,9 @@ def main():
     my_field.plx_c = plx_c
     my_field.N_cluster = N_cluster
 
-    my_field.membership.fastmp(seed=seed)
+    my_field.fastmp(seed=seed)
     probs_0 = my_field.probs.copy()
-    my_field.membership.fastmp(seed=seed, mag_correct=True)
+    my_field.fastmp(seed=seed, mag_correct=True)
     probs_1 = my_field.probs.copy()
 
     # The color is not used by fastMP, only to draw the CMDs

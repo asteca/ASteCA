@@ -16,10 +16,9 @@ class Cluster:
     This object contains the basic data required to load a group of observed stars
     that could represent a cluster or an entire field.
 
-    The object holds a :py:class:`Membership <asteca.Membership>` object
-    tied to it in its ``membership`` attribute, so the membership methods can be
-    called directly from it, e.g.: ``my_field.membership.fastmp()`` (equivalent to
-    ``asteca.Membership(my_field).fastmp()``).
+    Membership probabilities for the stars in the object can be estimated with the
+    :py:meth:`fastmp` method, and the most likely members selected with the
+    :py:meth:`select_members` method.
 
     If the data is loaded from the UCC members file, a ``TypeError`` is raised if
     ``UCC_members_file`` is not a ``pandas.DataFrame`` or ``cluster_name`` is not a
@@ -67,12 +66,10 @@ class Cluster:
     :param e_pmde: Array that contains the DEC proper motion's uncertainty
     :type e_pmde: np.ndarray | None
     :param probs: Array that contains the membership probabilities for each star. The
-        :py:meth:`Membership.fastmp <asteca.Membership.fastmp>`
-        method stores here the estimated probabilities, but this attribute can be used
-        to store membership probabilities estimated in other ways. The
-        :py:meth:`Membership.select_members
-        <asteca.Membership.select_members>` method uses these values to
-        select stars with probabilities above a given threshold.
+        :py:meth:`fastmp` method stores here the estimated probabilities, but this
+        attribute can be used to store membership probabilities estimated in other
+        ways. The :py:meth:`select_members` method uses these values to select stars
+        with probabilities above a given threshold.
     :type probs: np.ndarray | None
     :param verbose: Verbose level. A value of ``0`` hides all output
     :type verbose: int
@@ -197,11 +194,6 @@ class Cluster:
         self._print(f"N_stars        : {self.N_stars}", 1)
         if nan_phot > 0:
             self._print(f"N_nan_phot     : {self.N_nan_phot}", 1)
-
-        # Initialize membership object
-        from .membership import Membership
-
-        self.membership = Membership(self)
 
         self._print("Cluster object generated")
 
@@ -721,6 +713,226 @@ class Cluster:
         self.N_cluster = N_cluster
         self._print("\nNumber of members estimated")
         self._print(f"N_cluster      : {N_cluster}", 1)
+
+    def fastmp(
+        self,
+        fixed_centers: bool = True,
+        N_runs: int = 1000,
+        eq_to_gal: bool = True,
+        seed: int | None = None,
+        mag_correct: bool = False,
+    ) -> None:
+        """Assign membership probabilities.
+
+        Estimate the probability of being a true cluster member for all observed
+        stars using the fastMP algorithm, described in detail in the
+        `article <https://academic.oup.com/mnras/article/526/3/4107/7276628>`__
+        where we introduced the `Unified Cluster Catalogue (UCC) <https://ucc.ar/>`__.
+        The following data dimensions are required: ``(pmRA, pmDE, plx)``; photometry
+        is not employed (except for the magnitude if ``mag_correct=True``). Center
+        estimates in ``(RA, DEC)``, as well as ``(pmRA, pmDE)`` and ``plx`` are
+        required (see :py:meth:`get_center`), along with the number of members
+        ``N_cluster`` (see :py:meth:`get_nmembers`). The estimated probabilities are
+        stored in the ``probs`` attribute.
+
+        :param fixed_centers: If ``True`` the center values (radec_c, pms_c, plx_c)
+            stored in the object will be kept fixed throughout the process
+        :type fixed_centers: bool
+        :param N_runs: Maximum number of resamples
+        :type N_runs: int
+        :param eq_to_gal: Convert ``(RA, DEC)`` to ``(lon, lat)``. Useful for clusters
+            with large ``DEC`` values to reduce the frame's distortion
+        :type eq_to_gal: bool
+        :param seed: Random seed. If ``None`` a random integer will be generated and used
+        :type seed: int | None
+        :param mag_correct: If ``True``, remove the bias towards stars with small
+            uncertainties (i.e.: brighter stars). The probabilities are adjusted so that
+            a ``P>=0.5`` cut follows the magnitude distribution of the members selected
+            with no error resampling. Requires the ``mag`` attribute
+        :type mag_correct: bool
+
+        :raises AttributeError: If the object is missing a required attribute
+        :raises ValueError: If the ``N_runs`` parameter is less than 10
+        """
+        self._print("\nRunning fastMP")
+
+        # These two are checked separately to avoid type checking issues
+        if self.ra is None or self.dec is None:
+            raise AttributeError("Missing required 'cluster' attributes: (ra, dec)")
+        required_attrs = (
+            "pmra",
+            "pmde",
+            "plx",
+            "e_pmra",
+            "e_pmde",
+            "e_plx",
+            "radec_c",
+            "pms_c",
+            "plx_c",
+            "N_cluster",
+        )
+        if mag_correct is True:
+            required_attrs += ("mag",)
+        missing = [attr for attr in required_attrs if getattr(self, attr, None) is None]
+        if missing:
+            raise AttributeError(
+                f"Missing required 'cluster' attributes: {', '.join(missing)}"
+            )
+
+        if N_runs < 10:
+            raise ValueError("Parameter 'N_runs' should be >= 10")
+
+        rng = np.random.default_rng(seed)
+
+        from .modules import structure as st
+        from .modules.fastmp import fastMP
+
+        xv, yv = self.ra, self.dec
+        xy_center = self.radec_c
+        cent_str = "radec_c "
+        # Convert (RA, DEC) to (lon, lat)
+        if eq_to_gal is True:
+            # Add center as last element
+            xv_t = np.array(list(xv) + [xy_center[0]])
+            yv_t = np.array(list(yv) + [xy_center[1]])
+            # Convert
+            xv_t, yv_t = st.radec2lonlat(xv_t, yv_t)
+            # Extract center value
+            xv, yv = xv_t[:-1], yv_t[:-1]
+            xy_center = (xv_t[-1], yv_t[-1])
+            cent_str = "lonlat_c"
+
+        self._print("{}       : ({:.4f}, {:.4f})".format(cent_str, *xy_center), 1)
+        self._print("pms_c          : ({:.3f}, {:.3f})".format(*self.pms_c), 1)
+        self._print(f"plx_c          : {self.plx_c:.3f}", 1)
+        self._print(f"fixed_centers  : {fixed_centers}", 1)
+        self._print(f"N_cluster      : {self.N_cluster}", 1)
+        self._print(f"N_resample     : {N_runs}", 1)
+
+        # Generate input data array for fastMP
+        X = np.array(
+            [
+                xv,
+                yv,
+                self.pmra,
+                self.pmde,
+                self.plx,
+                self.e_pmra,
+                self.e_pmde,
+                self.e_plx,
+            ]
+        )
+        out_mssg, probs = fastMP(
+            rng,
+            xy_center,
+            self.pms_c,
+            self.plx_c,
+            self.N_cluster,
+            fixed_centers,
+            X,
+            N_runs,
+            self.mag if mag_correct is True else None,
+        )
+
+        self._print(out_mssg, 1)
+        self.probs = probs
+        if mag_correct:
+            self._print(
+                "Probabilities stored in 'probs' attribute (magnitude corrected)", 1
+            )
+        else:
+            self._print("Probabilities stored in 'probs' attribute", 1)
+
+    def select_members(
+        self, prob_min: float | None = None, N_prob_max: int | None = None
+    ) -> Cluster:
+        """Select members based on membership probabilities. This method returns a new
+        :py:class:`Cluster <asteca.Cluster>` object that contains only the stars
+        that meet the selection criteria, with its ``N_cluster`` attribute set to the
+        number of selected stars. The original object (the observed field) is not
+        modified.
+
+        :param prob_min: Minimum probability threshold for membership selection. Stars
+            with probabilities equal to or above this threshold will be selected as
+            members. If neither ``prob_min`` nor ``N_prob_max`` is given,
+            ``prob_min=0.5`` is used
+        :type prob_min: float | None
+        :param N_prob_max: Maximum number of members to select based on probability. The
+            top ``N_prob_max`` stars with the highest probabilities will be selected as
+            members.
+        :type N_prob_max: int | None
+
+        :raises AttributeError: If the ``probs`` attribute is not defined
+        :raises ValueError: Raised if:
+
+            - both ``prob_min`` and ``N_prob_max`` are provided,
+            - ``prob_min`` is not between 0 and 1,
+            - no members are found with probability equal to or above ``prob_min``,
+            - ``N_prob_max`` is not a positive integer, or is greater than the total
+              number of stars
+
+        :return: A new :py:class:`Cluster <asteca.Cluster>` object containing
+            only the selected members
+        :rtype: Cluster
+        """
+        if self.probs is None:
+            raise AttributeError(
+                "The 'probs' attribute is not defined in the 'cluster' object"
+            )
+
+        if prob_min is not None and N_prob_max is not None:
+            raise ValueError(
+                "Only one of 'prob_min' or 'N_prob_max' should be provided"
+            )
+
+        N_all = len(self.probs)
+
+        # If only 'N_prob_max' is not None, use it
+        if N_prob_max is not None:
+            if N_prob_max > N_all:
+                raise ValueError(
+                    f"'N_prob_max' ({N_prob_max}) cannot be greater than the total"
+                    + f" number of stars ({N_all})"
+                )
+            if N_prob_max <= 0:
+                raise ValueError("'N_prob_max' must be a positive integer")
+
+            # Sort probabilities and select top N_prob_max
+            sorted_indices = np.argsort(self.probs)[::-1]
+            msk = np.zeros_like(self.probs, dtype=bool)
+            msk[sorted_indices[:N_prob_max]] = True
+            self._print(f"\nTop {N_prob_max} members selected based on probability")
+        else:
+            # If both are None, or only 'prob_min' is provided, use 'prob_min'
+            if prob_min is None:
+                prob_min = 0.5
+            if not (0.0 <= prob_min <= 1.0):
+                raise ValueError("'prob_min' should be between 0 and 1")
+            msk = self.probs >= prob_min
+            if not msk.any():
+                raise ValueError(f"No members found with probability >= {prob_min}")
+            self._print(f"\nMembers selected with probability >= {prob_min}")
+
+        new_cluster = Cluster(verbose=0)
+
+        # Apply msk to a copy of the attributes of this object
+        for attr, arr in vars(self).items():
+            # Only apply mask to array attributes with the same length as N_stars
+            if isinstance(arr, np.ndarray) and len(arr) == self.N_stars:
+                setattr(new_cluster, attr, arr[msk])
+            else:
+                setattr(new_cluster, attr, arr)
+
+        new_cluster.N_stars = int(msk.sum())
+        new_cluster.N_cluster = new_cluster.N_stars
+        # Count the nan values in the photometry of the selected stars only (the
+        # value copied above is that of the full field)
+        new_cluster.N_nan_phot = new_cluster._count_nan_phot()
+        self._print("New Cluster object created", 1)
+        self._print(f"N_cluster      : {new_cluster.N_cluster} (kept)", 1)
+        self._print(f"Field stars    : {N_all - new_cluster.N_cluster} (removed)", 1)
+
+        return new_cluster
 
     def to_csv(self, filename: str) -> None:
         """Save cluster data to a CSV file

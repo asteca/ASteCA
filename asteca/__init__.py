@@ -4,7 +4,6 @@ from pathlib import Path
 
 from .cluster import Cluster
 from .isochrones import Isochrones
-from .membership import Membership
 from .sampler import Sampler
 from .synthetic import Synthetic
 
@@ -13,7 +12,6 @@ from .synthetic import Synthetic
 __all__ = [  # noqa: RUF022
     "Isochrones",
     "Cluster",
-    "Membership",
     "Synthetic",
     "Sampler",
 ]
