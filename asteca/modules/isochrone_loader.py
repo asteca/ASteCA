@@ -94,7 +94,7 @@ def load(
 
     # isochrones.shape = (N_photsyst, N_z, N_a, N_interp, N_cols)
     # met_age_arr.shape = (N_photsyst, N_z*N_a, 2)
-    met_age_vals, isoch_arrays = read(
+    met_age_vals, isoch_arrays, systs = read(
         model,
         parsec_rm_stages,
         f_paths,
@@ -104,6 +104,9 @@ def load(
         met_col,
         age_col,
     )
+
+    # Every (met, age) point must be present in all the photometric systems
+    met_age_vals, isoch_arrays = keep_common_systs(met_age_vals, isoch_arrays, systs)
 
     # The (met, age) grid must be rectangular
     met_age_vals, isoch_arrays = keep_common_ages(met_age_vals, isoch_arrays)
@@ -122,14 +125,17 @@ def load(
     all_a = np.array(list(dict.fromkeys(all_a))).astype(float)
     met_age_dict = {"met": all_m, "loga": all_a}
 
-    if (
-        len(met_age_dict["loga"]) > 1
-        and max(met_age_dict["loga"][1:] - met_age_dict["loga"][:-1]) > 0.25
-    ):
-        warn(
-            "The isochrones grid has very large steps in log(age). This can impact "
-            + "the proper generation of synthetic clusters. Consider using a smaller step."
-        )
+    loga = met_age_dict["loga"]
+    if len(loga) > 1:
+        loga_steps = loga[1:] - loga[:-1]
+        i_max = int(np.argmax(loga_steps))
+        if loga_steps[i_max] > 0.25:
+            warn(
+                "The isochrones grid has very large steps in log(age) (largest: "
+                + f"{loga_steps[i_max]:.3f}, between {loga[i_max]:.3f} and "
+                + f"{loga[i_max + 1]:.3f}). This can impact the proper generation of "
+                + "synthetic clusters. Consider using a smaller step."
+            )
 
     # theor_tracks.shape = (N_z, N_a, N_cols, N_interp)
     theor_tracks, color_filters = reshape_isochrones(
@@ -199,12 +205,13 @@ def extract_paths(isochs_path: str) -> list:
         f_paths = [isochs_path]
     else:
         f_paths = []
-        # Iterate over files in directory
+        # Iterate over files in directory, sorted so that the reading order does not
+        # depend on the file system
         for path, folders, files in os.walk(isochs_path):
-            # Skip hidden folders
-            if path.split("/")[-1].startswith("."):
-                continue
-            for filename in files:
+            # Skip hidden folders (and everything below them). Modifying 'folders' in
+            # place stops os.walk from descending into them
+            folders[:] = sorted(d for d in folders if not d.startswith("."))
+            for filename in sorted(files):
                 # Skip hidden files
                 if not filename.startswith("."):
                     f_paths.append(os.path.join(path, filename))
@@ -226,9 +233,12 @@ def read(
     mass_col: str,
     met_col: str,
     age_col: str,
-) -> tuple[list[str], list[np.ndarray]]:
+) -> tuple[list[str], list[np.ndarray], list[tuple]]:
     """Read isochrone files and store them as numpy arrays along with its associated
-    metallicity and age values.
+    metallicity and age values, and the photometric system they belong to.
+
+    Files that contain none of the requested filters are skipped (with a warning), so
+    that a folder can also hold other photometric systems.
 
     :param model: Isochrone model name.
     :type model: str
@@ -247,9 +257,12 @@ def read(
     :param age_col: Age column name.
     :type age_col: str
 
+    :raises ValueError: If a requested filter is not present in any file.
+
     :return: First list contains the met and age values (as strings), second list
-     contains the associated isochrones as numpy arrays
-    :rtype: tuple[list[str], list[np.ndarray]]
+     contains the associated isochrones as numpy arrays, third list contains the
+     photometric system of each isochrone (the sorted tuple of its requested filters)
+    :rtype: tuple[list[str], list[np.ndarray], list[tuple]]
     """
 
     # MIST isochrones require 'eep_col'
@@ -257,10 +270,16 @@ def read(
     if eep_col is not None:
         cols_keep += [eep_col]
 
-    met_age_vals, isoch_arrays = [], []
+    met_age_vals, isoch_arrays, systs, skipped = [], [], [], []
     for file_path in f_paths:
         # Extract columns names and full header
         col_names, full_header = get_header(model, file_path)
+        # Requested filters present in this file (photometric system)
+        filters_ps = [_ for _ in all_filters if _ in col_names]
+        if not filters_ps:
+            skipped.append(file_path)
+            continue
+        syst = tuple(sorted(filters_ps))
         # Columns to keep for this photometric system
         cols_keep_ps = list(set(col_names) & set(cols_keep))
 
@@ -296,11 +315,11 @@ def read(
                     age_mask = met_data[age_col] == age_val
                     df = met_data[age_mask]
 
-                    # Remove bad values in filters
+                    # Remove bad values in the filters of this photometric system
                     mag_msk = np.logical_and.reduce(
                         [
                             df[_filter] < PHOT_SYSTS_DATA[model]["max_mag"]
-                            for _filter in all_filters
+                            for _filter in filters_ps
                         ]
                     )
                     df = df[mag_msk]
@@ -318,6 +337,7 @@ def read(
                     # Store data
                     met_age_vals.append([met, age])
                     isoch_arrays.append(df[cols_keep_ps])
+                    systs.append(syst)
 
         elif model == "MIST":
             met = get_MIST_z_val(met_col, full_header)
@@ -334,6 +354,7 @@ def read(
                 # Store data
                 met_age_vals.append([met, age])
                 isoch_arrays.append(df[cols_keep_ps])
+                systs.append(syst)
 
         elif model == "BASTI":
             met, age = get_BASTI_z_a_val(full_header, met_col, age_col)
@@ -341,8 +362,18 @@ def read(
             # Store data
             met_age_vals.append([met, age])
             isoch_arrays.append(data[cols_keep_ps])
+            systs.append(syst)
 
-    return met_age_vals, isoch_arrays
+    missing = [_ for _ in all_filters if not any(_ in syst for syst in systs)]
+    if missing:
+        raise ValueError(f"Filter(s) {missing} not found in any isochrone file")
+    if skipped:
+        warn(
+            f"{len(skipped)} file(s) contain none of the filters {all_filters} and "
+            + f"were skipped, e.g.: '{skipped[0]}'"
+        )
+
+    return met_age_vals, isoch_arrays, systs
 
 
 def get_header(model: str, file_path: str) -> tuple[list, list]:
@@ -445,6 +476,56 @@ def get_BASTI_z_a_val(full_header: list, met_col: str, age_col: str) -> tuple[st
     return met, age
 
 
+def keep_common_systs(
+    met_age_vals: list,
+    isoch_arrays: list[np.ndarray],
+    systs: list[tuple],
+) -> tuple[list, list]:
+    """Keep only the (met, age) points present in all the photometric systems.
+
+    The photometric systems are merged for each (met, age) point, which requires every
+    system to contain that point (e.g.: files downloaded with different grids).
+
+    :param met_age_vals: List of metallicity and ages
+    :type met_age_vals: list
+    :param isoch_arrays: List of isochrones as numpy arrays
+    :type isoch_arrays: list[np.ndarray]
+    :param systs: Photometric system of each isochrone
+    :type systs: list[tuple]
+
+    :raises ValueError: If no (met, age) point is shared by all the photometric systems.
+
+    :return: Lists of met and age values, and isochrones, for the common points.
+    :rtype: tuple[list, list]
+    """
+    pairs_per_syst: dict[tuple, set] = {}
+    for met_age, syst in zip(met_age_vals, systs):
+        pairs_per_syst.setdefault(syst, set()).add(tuple(met_age))
+    if len(pairs_per_syst) == 1:
+        return met_age_vals, isoch_arrays
+
+    common = set.intersection(*pairs_per_syst.values())
+    if not common:
+        raise ValueError(
+            "No (metallicity, age) point is present in all the photometric systems "
+            + "of the isochrones"
+        )
+
+    N_drop = len(set.union(*pairs_per_syst.values())) - len(common)
+    if N_drop > 0:
+        mets = [float(_) for _, _a in common]
+        ages = [float(_) for _m, _ in common]
+        warn(
+            f"{N_drop} (metallicity, age) points were discarded because they are not "
+            + "present in all the photometric systems. The grid was reduced to "
+            + f"met=[{min(mets):g}, {max(mets):g}], "
+            + f"log(age)=[{min(ages):.3f}, {max(ages):.3f}]"
+        )
+
+    keep = [i for i, met_age in enumerate(met_age_vals) if tuple(met_age) in common]
+    return [met_age_vals[i] for i in keep], [isoch_arrays[i] for i in keep]
+
+
 def keep_common_ages(
     met_age_vals: list,
     isoch_arrays: list[np.ndarray],
@@ -470,7 +551,10 @@ def keep_common_ages(
         ages_per_met.setdefault(met, set()).add(age)
     common_ages = set.intersection(*ages_per_met.values())
 
-    N_drop = len(met_age_vals) - len(common_ages) * len(ages_per_met)
+    # Count distinct (met, age) points: with several photometric systems each point
+    # appears once per system
+    N_points = len({tuple(_) for _ in met_age_vals})
+    N_drop = N_points - len(common_ages) * len(ages_per_met)
     if N_drop == 0:
         return met_age_vals, isoch_arrays
 
