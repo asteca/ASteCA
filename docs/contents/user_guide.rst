@@ -14,9 +14,9 @@ their functionalities:
    :titlesonly:
    :maxdepth: 1
 
+   isochrones_mod
    cluster_mod
    membership_mod
-   isochrones_mod
    synthetic_mod
    sampler_mod
 

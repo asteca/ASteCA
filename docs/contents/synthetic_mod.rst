@@ -29,32 +29,30 @@ To instantiate a :py:class:`asteca.Synthetic` object you need to pass the
 
 This will perform the required initial processing of the theoretical isochrones
 loaded in the :obj:`isochs` object to define a :obj:`synthcl` object. The processing
-involves adding to the isochrones the filters used by the binary systems, tabulating
-an `initial mass function`_ (IMF), setting the distributions for the binary systems'
-mass ratio,
-defining the extinction law, and selecting the differential reddening model.
+involves tabulating an `initial mass function`_ (IMF), setting the distributions for 
+the binary systems' mass ratio, defining the extinction law, and selecting the
+differential reddening model.
 
 The basic example above uses the default values for these processes, but
 they can be modified by the user at this stage via their arguments. These arguments
-are (also see :py:class:`asteca.Synthetic`):
+are (see :py:class:`asteca.Synthetic`):
 
 .. code-block:: console
 
     def_params       : Default values for the fundamental parameters
+    seed             : Random seed
     IMF_name         : Initial mass function
     gamma            : Distribution for the mass ratio of the binary systems
     ext_law          : Extinction law
     DR_distribution  : Model for the differential reddening
-    seed             : Random seed
 
 
 The ``def_params`` argument is explained in :ref:`ref_generating`. The ``seed``
 argument fixes the random values used to generate the synthetic clusters (IMF masses,
 binary systems, differential reddening, photometric uncertainties), so that the same
 parameters always produce the same synthetic cluster for a given
-:py:class:`asteca.Synthetic` object. If it is not given, a random seed is used (shown in
-the output when ``verbose>1``). The remaining arguments are explained in more detail in
-the following sub-sections.
+:py:class:`asteca.Synthetic` object. If it is not given, a random seed is used.
+The remaining arguments are explained in more detail in the following sub-sections.
 
 
 
@@ -64,33 +62,17 @@ Initial mass function
 
 The ``IMF_name`` argument selects the IMF from which the masses of the synthetic
 stars are drawn. It must be one of those available in :py:class:`asteca.Synthetic`,
-associated to IMFs defined in `Salpeter (1955)`_, `Kroupa (2001)`_, and
-`Chabrier et al. (2014)`_ (the default value). These are shown in the figure below:
+i.e. `Salpeter (1955)`_, `Kroupa (2001)`_, or
+`Chabrier et al. (2014)`_ (the default value). Their distributions are shown in the
+figure below:
 
 .. figure:: ../_static/IMFs.webp
     :align: center
 
 
-Only the stars brighter than the maximum magnitude of the observed cluster end up in
-a synthetic cluster, and most of the mass of an IMF is in stars too faint to be
-observed. Instead of sampling the whole IMF and discarding those stars, the masses
-of the candidate stars of each synthetic cluster are drawn from the IMF restricted
-to the mass range of the isochrone points brighter than the maximum magnitude (with
-the minimum absorption :math:`A_V`): no star outside of that range can end up in
-the synthetic cluster, so the synthetic stars follow the same distribution as if the
-whole IMF had been sampled. To make this fast, the cumulative distribution of the
-IMF is tabulated at the masses of every isochrone when the
-:py:class:`asteca.Synthetic` object is created.
-
-The candidates are drawn from a fixed set of random values, :math:`20` per observed
-star (drawn by :py:meth:`asteca.Synthetic.calibrate`, or for the requested number of
-stars if the object is not calibrated), so that every synthetic cluster has as
-many stars as the observed one, whatever its age, metallicity, distance or
-extinction. Each node of the grid of isochrones uses its own window of these values,
-as with an independent sample per node. The results for a cluster only depend on the
-seed and the cluster itself, not on the clusters calibrated before with the same
-:py:class:`asteca.Synthetic` object.
-
+If you need to use a different IMF, please drop me an
+`email <mailto:gabrielperren@gmail.com>`_ or open an
+`issue <https://github.com/asteca/ASteCA/issues/new>`_ in the code's repository.
 
 
 
@@ -103,9 +85,7 @@ The ``gamma`` argument (:math:`\gamma`) defines the distribution of the mass rat
 the binary systems. The mass ratio is the ratio of secondary masses (:math:`m_2`)
 to primary masses (:math:`m_1`) in binary systems, written as
 :math:`q=m_2/m_1\,(<=1)`. As with the IMF, the :math:`q` distribution is fixed, not
-fitted, to improve the performance.
-
-We use ``gamma`` as an argument because the :math:`q` distribution is usually defined
+fitted, to improve the performance. The :math:`q` distribution is usually defined
 as a power-law, where ``gamma`` or :math:`\gamma` is the exponent or power:
 
 .. math::
@@ -118,23 +98,11 @@ of the system (this dependence is only true for the `Duchene & Kraus (2013)`_
 distribution, see below).
 
 The default selection is ``gamma=D&K``, with ``D&K`` meaning the primary mass-dependent
-distribution by `Duchene & Kraus (2013)`_ (see their Table 1 and Figure 3). They give a
-value of :math:`\gamma` for each range of primary masses: :math:`4.2` for
-:math:`m_1\le0.1\,M_{\odot}`, :math:`0.4` for :math:`0.1-0.6\,M_{\odot}`, :math:`0.3`
-for :math:`0.6-1.4\,M_{\odot}`, and :math:`-0.5` for :math:`1.4-6.5\,M_{\odot}`; a
-uniform distribution (:math:`\gamma=0`) is used above :math:`6.5\,M_{\odot}`. A
-:math:`\gamma` that changes abruptly at the limits of the ranges would make the mass
-ratios (and hence the photometry of the binary systems) jump for stars of similar
-masses. Instead, each value is placed at the center of its range in
-:math:`\log_{10}(m_1)` (at :math:`0.1\,M_{\odot}` for the lowest range, which has no
-lower limit) and :math:`\gamma` is interpolated linearly in :math:`\log_{10}(m_1)`
-between them (the first and last values are kept beyond the first and last centers).
-The largest change is between :math:`0.1` and :math:`\approx0.25\,M_{\odot}`, where
-:math:`\gamma` goes from :math:`4.2` to :math:`0.4` gradually, so these stars have
-larger mass ratios than with the values of the ranges. The user
-can also select between the two distributions by `Fisher et al. (2005)`_ (stepped
-and peaked, see their Table 3) and `Raghavan et al. (2010)`_ (see their Fig 16,
-left). In practice they all look somewhat similar, as shown in the figure below for a
+distribution by `Duchene & Kraus (2013)`_ (see their Table 1 and Figure 3).
+The user can also select between the two distributions by `Fisher et al. (2005)`_ (stepped
+``gamma=fisher_stepped`` and peaked ``gamma=fisher_peaked``, see their Table 3)
+and `Raghavan et al. (2010)`_ (``gamma=raghavan``, see their Fig 16, left).
+In practice they all look somewhat similar, as shown in the figure below for a
 random IMF mass sampling.
 
 .. figure:: ../_static/qdist_mass.webp
@@ -154,16 +122,10 @@ means a uniform distribution.
 
 Only the Duchene & Kraus distribution is primary-mass dependent. The Fisher and Raghavan
 distributions, as well as the distributions set by the user via a float value for
-``gamma`` (which must be larger than :math:`-1`), are independent of mass values.
+``gamma``, are independent of mass values.
 
 Each binary system of a synthetic cluster gets its own mass ratio, drawn from the
-selected distribution given its primary mass. The random values used are the same for
-all the synthetic clusters generated by a :py:class:`asteca.Synthetic` object, so the
-mass ratio of a star only changes with its primary mass. Its secondary mass
-:math:`m_2=q\,m_1` is interpolated in the isochrone, and the fluxes of both stars are
-added in the magnitude and in the two filters of each color. A secondary less massive
-than the lowest mass of the isochrone adds no flux: the system has the photometry of
-its primary.
+selected distribution given its primary mass.
 
 
 
@@ -175,16 +137,22 @@ Extinction law
 An extinction law is required to transform the extinction of the photometric system
 used for the observed data (the same system used for the isochrones), into the standard
 total visual absorption parameter :math:`A_V`. This is defined by the
-``ext_law`` argument as one of either ``CCMO`` or ``GAIADR3``.
-The first one (``CCMO``) corresponds to the model by
-`Cardelli, Clayton & Mathis (1989)`_, with updated coefficients for near-UV from
-`O'Donnell (1994)`_. The second one (``GAIADR3``) is `Gaia's (E)DR3`_, color-dependent
-law (main sequence), only applicable to Gaia's photometry. If this law is selected,
-**ASteCA** assumes that the magnitude and first color used are Gaia's
-:math:`G` and :math:`BP-RP` respectively. The coefficients of this law are
-polynomials in the intrinsic color, fitted for :math:`-0.06<(BP-RP)_0<2.5`, which
-diverge outside of that range. Stars outside of it (e.g.: very red dwarfs) are
-assigned the coefficients of the closest valid color.
+``ext_law`` argument as one of either ``CCMO`` (default) or ``GAIADR3``:
+
+- ``CCMO``: corresponds to the model by `Cardelli, Clayton & Mathis (1989)`_, with
+  updated coefficients for near-UV from `O'Donnell (1994)`_. The implementation was
+  adapted from an `IDL Astronomy User's Library`_ script.
+- ``GAIADR3``: `Gaia's (E)DR3`_, color-dependent law (main sequence), only applicable
+  to Gaia's photometry. If this law is selected, **ASteCA** assumes that the magnitude
+  and first color used are Gaia's :math:`G` and :math:`BP-RP` respectively.
+
+To load the :py:class:`asteca.Synthetic` object with the ``GAIADR3`` extinction
+law, simply select it when instantiating the object:
+
+.. code-block:: python
+
+    # Synthetic clusters object
+    synthcl = asteca.Synthetic(isochs, ext_law="GAIADR3")
 
 While the ``CCMO`` law requires defining the effective lambdas for each filter
 in the photometric system when defining the :py:class:`asteca.Isochrones` object
@@ -209,26 +177,17 @@ Left panel: the ``CCMO`` law showing the normalized extinction curve
 Right panel: ``GAIADR3`` color-dependent extinction law for main-sequence stars,
 applicable only to Gaia mission photometry, showing the variation of :math:`A_G/A_V`
 with intrinsic :math:`BP-RP` color for different extinction values. The grey regions are
-outside the range where the coefficients were fitted: the solid lines show the
-(clamped) values used by **ASteCA**, the dotted lines the extrapolated polynomials.
+outside the range where the coefficients were fitted (:math:`-0.06<(BP-RP)_0<2.5`):
+the solid lines show the (clamped) values used by **ASteCA**, the dotted lines the
+extrapolated polynomials.
 
 .. figure:: ../_static/ext_law.webp
     :align: center
 
-
 There are dedicated packages like `dustapprox`_, `dust_extinction`_ or `extinction`_
-that can handle the extinction coefficients generation. We employ our own
-implementation of the ``CCMO`` law adapted from an `IDL Astronomy User's Library`_
-script, to increase the performance. If you want to use a different extinction model,
-please drop me an `email <mailto:gabrielperren@gmail.com>`_.
+that can handle the extinction coefficients generation. If you want to use a
+different extinction model, please drop me an `email <mailto:gabrielperren@gmail.com>`_.
 
-To load the :py:class:`asteca.Synthetic` object with the ``GAIADR3`` extinction
-law, simply select it when instantiating the object, as follows:
-
-.. code-block:: python
-
-    # Synthetic clusters object
-    synthcl = asteca.Synthetic(isochs, ext_law="GAIADR3")
 
 
 
@@ -242,10 +201,7 @@ The ``DR_distribution`` argument selects the model used for the differential
 reddening (assuming :math:`DR>0`, see Section :ref:`ref_generating`). It accepts one
 of two string values: ``foreground`` (the default) or ``internal``. The model can be
 changed at any time by setting the ``DR_distribution`` attribute of the object,
-without creating or calibrating it again. The model set is used by all the methods
-that generate synthetic clusters (:py:meth:`asteca.Synthetic.generate`,
-:py:meth:`asteca.Synthetic.cmd_overlap`, :py:meth:`asteca.Synthetic.get_isochrone`,
-:py:meth:`asteca.Synthetic.cluster_properties`) and by :py:class:`asteca.Sampler`, so
+without creating or calibrating and by :py:class:`asteca.Sampler`, so
 the fit and the properties derived from it always use the same model. For example, to
 fit the same observed cluster with both models:
 
@@ -256,75 +212,28 @@ fit the same observed cluster with both models:
         sampler = asteca.Sampler(synthcl, priors)
         sampler.run()
 
-The fractions of both models are obtained once, when the object is created, from the
-same random values: changing the model has no cost, and the synthetic clusters of the
-two models differ only in the model, not in the random sampling. Both models assign
-to each star :math:`i` the absorption
+Both models assign to each star :math:`i` the absorption
 
 .. math::
 
    A_i = A_V + f_i\, DR, \qquad 0 \le f_i \le 1
 
-where :math:`A_V` and :math:`DR` are the fitted parameters and :math:`f_i` is a
-random fraction. The two models share the following properties:
+where :math:`A_V` and :math:`DR` are the fitted parameters and :math:`f_i` is a per-star
+random fraction. Defined this way, :math:`A_V` is the **minimum** or **blue edge**
+absorption in the cluster and :math:`A_V + DR` the maximum. Every star has
+:math:`A_V \le A_i \le A_V + DR`.
 
-- :math:`A_V` is the **minimum** absorption in the cluster and :math:`A_V + DR` the
-  maximum. Every star has :math:`A_V \le A_i \le A_V + DR`.
-- No value is ever negative, so nothing needs to be clipped at zero. There is no
-  :math:`DR \le A_V` restriction, and a cluster with :math:`A_V = 0` and
-  :math:`DR > 0` is valid.
-- :math:`DR = 0` gives every star the same absorption :math:`A_V`.
-
-The models differ only in how :math:`f_i` is distributed. That distribution stands
-for a geometry of the dust, which in turn sets what :math:`A_V` and :math:`DR`
-mean physically:
-
-- ``internal``: the stars are mixed with dust inside the cluster, behind a uniform
-  foreground screen.
-- ``foreground``: the cluster is free of dust and is seen through a patchy
-  foreground screen.
-
-.. list-table::
-   :header-rows: 1
-   :widths: 20 40 40
-
-   * -
-     - ``internal``
-     - ``foreground``
-   * - :math:`A_V`
-     - Uniform foreground absorption, the same for every member
-     - Minimum foreground absorption across the face of the cluster
-   * - :math:`DR`
-     - Absorption of the dust inside the cluster, through its centre from front to
-       back
-     - Full range of the foreground variations across the face of the cluster
-   * - Absorption of a star depends on
-     - Its depth inside the cluster
-     - Its position on the sky
-   * - Suited to
-     - Young clusters that still contain gas and dust
-     - Clusters without internal dust, seen through a patchy foreground (e.g.
-       through or behind a molecular cloud)
-
-
-The figure below shows the geometry of the two models. The top panel shows
-the ``internal`` model, where the absorption of a star depends on how deep it
-sits inside the dusty cluster. The bottom panel shows the ``foreground`` model
-where it depends on the screen thickness along the star's line of sight, not on
-its depth.
-
+The models differ only in how :math:`f_i` is distributed. That distribution models
+the geometry of the dust, which in turn sets what :math:`DR` mean physically.
+The figure below shows the geometry of the two models.
 
 .. figure:: ../_static/dr_models_geometry.webp
     :align: center
 
 
-
-
-
-The ``internal`` and ``foreground`` models
-------------------------------------------
-
-**internal**: a uniform foreground screen adds :math:`A_V` to every member, and the
+``internal``: the stars are mixed with dust inside the cluster, behind a uniform
+foreground screen (usually in young clusters that still contain gas and dust).
+The screen adds :math:`A_V` to every member, and the
 cluster is a sphere of radius :math:`R` filled with dust of uniform density, with the
 stars distributed uniformly through it. :math:`DR` is the absorption through the
 centre of the cluster, from front to back, so a star with a path :math:`\ell_i` of
@@ -338,7 +247,7 @@ the sphere this gives
 which is sampled exactly from a uniform random number :math:`u \sim \mathcal{U}(0, 1)`
 as :math:`f = 2 \sin\left(\arcsin(u) / 3\right)`.
 
-**foreground**: the cluster contains no dust, and each star takes the absorption of a
+``foreground``: the cluster contains no dust, and each star takes the absorption of a
 patchy foreground screen along its own line of sight (stars close together on the sky
 get the same absorption, whatever their depth). The absorption of the screen follows a
 normal distribution truncated at :math:`\pm 3\sigma`, between :math:`A_V` and
@@ -351,57 +260,22 @@ normal distribution truncated at :math:`\pm 3\sigma`, between :math:`A_V` and
 
 which is sampled through the inverse cumulative distribution of the normal.
 
-.. list-table::
-   :header-rows: 1
-   :widths: 40 30 30
-
-   * -
-     - ``internal``
-     - ``foreground``
-   * - Mean / standard deviation of :math:`f`
-     - 0.375 / 0.244
-     - 0.500 / 0.164
-   * - :math:`P(f<0.1)` / :math:`P(f>0.9)`
-     - 15% / 1.5%
-     - 0.7% / 0.7%
-   * - Mean absorption :math:`\langle A\rangle`
-     - :math:`A_V + 0.375\,DR`
-     - :math:`A_V + 0.5\,DR`
-
-Each synthetic star draws its own :math:`f`, after its mass is interpolated into the
-isochrone and its binary companion (if any) is added; the ``GAIADR3`` extinction
-coefficients are evaluated at the intrinsic color of the system. Stars that end up
-fainter than the maximum magnitude of the observed cluster are replaced by new ones
-(see :ref:`ref_calibrating`).
-
-The figure below shows the two distributions of :math:`f` (left), the absorption they
+Each synthetic star draws its own :math:`f`. The figure below shows the two
+distributions of :math:`f` (left), the absorption they
 produce for :math:`A_V=0.5` and :math:`DR=1` (middle, shaded range
-:math:`[A_V, A_V+DR]`), and an ``internal`` case with the same mean and standard
-deviation of :math:`A` as the ``foreground`` one (right).
+:math:`[A_V, A_V+DR]`), and both models with the same mean and standard
+deviation (right, see :ref:`mean_extinction`).
 
 .. figure:: ../_static/dr_models_distr.webp
     :align: center
 
-For the same parameters the ``internal`` model gives a lower mean absorption with a
-larger spread: most stars stay close to :math:`A_V`, with a tail towards
-:math:`A_V + DR` (when ``DR`` is fitted, the mean absorption is better constrained
-than ``Av`` and ``DR``, see :ref:`mean_extinction`). With the mean and spread matched
-the two differ only in shape: a sharp lower edge and a long upper tail for
-``internal``, a symmetric distribution with soft edges for ``foreground``.
+In the CMDs shown below, the blue edge of the ``internal`` sequence follows the
+isochrone at :math:`A_V` and spreads redwards from there up to the maximum
+(:math:`A_V + DR`) absorption. The ``foreground`` stars gather around the isochrone at
+:math:`A_V + DR/2`, and few of them come close to either limit.
 
 .. figure:: ../_static/dr_models_cmd.webp
     :align: center
-
-    Synthetic CMDs (single stars only, no photometric uncertainties). Lines show the
-    isochrone moved by the minimum (:math:`A_V`), mean (:math:`\langle A\rangle`),
-    and maximum (:math:`A_V+DR`) absorption.
-
-In the CMDs, the blue edge of the ``internal`` sequence follows the isochrone at
-:math:`A_V` (the stars on the near side of the cluster are almost unreddened) and
-spreads redwards from there, a sharp edge it keeps even with matched mean and spread
-(right panel). The ``foreground`` stars gather around the isochrone at
-:math:`A_V + DR/2`, and few of them come close to either limit.
-
 
 
 .. _initial mass function: https://en.wikipedia.org/wiki/Initial_mass_function

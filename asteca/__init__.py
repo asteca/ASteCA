@@ -11,8 +11,8 @@ from .synthetic import Synthetic
 # The order of this list sets the order of the classes in the API documentation, so
 # it is not sorted alphabetically
 __all__ = [  # noqa: RUF022
-    "Cluster",
     "Isochrones",
+    "Cluster",
     "Membership",
     "Synthetic",
     "Sampler",
