@@ -52,6 +52,9 @@ PHOT_SYSTS_DATA = {
 # (PARSEC, BASTI). Isochrones with EEPs (MIST) use one point per EEP instead
 N_INTERP = 2000
 
+# Steps in log(age) larger than this value in the isochrones grid trigger a warning
+MAX_LOGA_STEP = 0.25
+
 
 def load(
     model: str,
@@ -129,7 +132,7 @@ def load(
     if len(loga) > 1:
         loga_steps = loga[1:] - loga[:-1]
         i_max = int(np.argmax(loga_steps))
-        if loga_steps[i_max] > 0.25:
+        if loga_steps[i_max] > MAX_LOGA_STEP:
             warn(
                 "The isochrones grid has very large steps in log(age) (largest: "
                 + f"{loga_steps[i_max]:.3f}, between {loga[i_max]:.3f} and "
