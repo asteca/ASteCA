@@ -284,8 +284,10 @@ at the median is less than ``40%`` of that at the mode: the median then falls be
 separate modes (e.g.: a young and an old solution), or on a flat tail far from the
 peak, and the median, mean and percentiles do not describe a single solution. Inspect
 the posterior of that parameter (e.g.: with a corner plot of
-:py:meth:`asteca.Sampler.posterior`) before using them. A skewed posterior, where the
-mode, median and mean differ, does not trigger it.
+:py:meth:`asteca.Sampler.posterior`) before using them. A moderately skewed posterior,
+where the mode, median and mean differ, does not trigger it (e.g.: the density at the
+median of an exponential distribution is ``50%`` of that at its mode); only a strongly
+skewed one, with a long flat tail, can.
 
 .. code-block:: python
 

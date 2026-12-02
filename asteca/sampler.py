@@ -294,8 +294,9 @@ class Sampler:
         (i.e.: the particles sample the posterior) and the effective sample size of
         the distinct points of the importance weighted samples of all the iterations
         (the weights of identical samples summed) is at least ``n_total``. At most
-        ``40`` more iterations are run once the particles sample the posterior; a
-        warning is issued if that limit is reached first. Calling this method again
+        ``40`` iterations with the particles sampling the posterior are run per call
+        (including the one where they first reach it); a warning is issued if
+        ``n_total`` is not reached within them. Calling this method again
         with a larger ``n_total`` continues the run.
 
         If ``max_time`` is given, the run also ends once that many seconds have
@@ -408,7 +409,9 @@ class Sampler:
         (persistent sampling), and those with negligible weights are discarded.
 
         :param resample: If ``True``, return equally weighted samples (resampled
-            with replacement according to their importance weights)
+            with replacement according to their importance weights). The resampling
+            uses its own random generator, set from the ``seed``: repeated calls
+            return the same samples, and a run continued afterwards is not affected
         :type resample: bool
 
         :return: ``(samples, weights)``, where ``samples`` has shape
@@ -421,7 +424,9 @@ class Sampler:
         """
         if self._smc.warmup:
             raise ValueError("The sampler must be run first, see the 'run()' method")
-        samples, weights, _ = self._smc.posterior(resample)
+        samples, weights, _ = self._smc.posterior(
+            resample, np.random.default_rng(self.seed)
+        )
         return samples, weights
 
     def summary(self) -> dict[str, dict[str, float]]:  # noqa: DOC502, RUF100
@@ -445,8 +450,11 @@ class Sampler:
           median is less than ``40%`` of that at the mode: the median falls between
           separate modes, or on a flat tail far from the peak, and the median, mean
           and percentiles do not describe a single solution (inspect the posterior,
-          e.g. with a corner plot). For skewed posteriors the mode, median and mean
-          differ without that being a problem.
+          e.g. with a corner plot). For moderately skewed posteriors the mode,
+          median and mean differ without that being a problem, and no warning is
+          issued (e.g.: the density at the median of an exponential distribution is
+          ``50%`` of that at its mode); only a strongly skewed one, with a long flat
+          tail, can trigger it.
         - ``edge_low, edge_high``: fraction of the posterior (sum of the weights)
           within ``1%`` of the width of the prior from its lower and upper limits.
           A flat posterior gives ``~0.01``. Much larger values mean that the

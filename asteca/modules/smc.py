@@ -274,11 +274,14 @@ class PersistentSMC:
         any) has not been reached"""
         if 1.0 - self.current["beta"] >= 1e-4:
             cont = True
+        elif self.distinct_ess() >= self.n_total:
+            return False
         elif self._n_iters_beta1() - self._n_b1_start >= DISTINCT_MAX_ITERS:
+            # n_total not reached after the maximum number of iterations at beta=1
             self.capped = True
             return False
         else:
-            cont = self.distinct_ess() < self.n_total
+            cont = True
         if (
             cont
             and self._deadline is not None
@@ -401,8 +404,7 @@ class PersistentSMC:
         # Walkers that are moved
         state = {k: cur[k].copy() for k in _STATE_KEYS}
 
-        n_steps, sigma, alpha, n_calls = self._tpcn_adaptive(state, kernel, sigma)
-        accept = np.mean(alpha)
+        n_steps, sigma, accept, n_calls = self._tpcn_adaptive(state, kernel, sigma)
 
         return {
             **state,
@@ -415,7 +417,7 @@ class PersistentSMC:
 
     def _tpcn_adaptive(
         self, state: dict, kernel: tuple, sigma: float
-    ) -> tuple[int, float, np.ndarray, int]:
+    ) -> tuple[int, float, float, int]:
         """Adaptive t-pCN move of the walkers in ``state`` (updated in place): the
         step size is adapted towards an acceptance rate of 0.234, and the move ends
         once the mean log-posterior has not increased for long enough, or after
@@ -430,9 +432,9 @@ class PersistentSMC:
         :param sigma: Initial step size
         :type sigma: float
 
-        :return: Number of steps, final step size, acceptance probabilities of the
-            last step, and number of likelihood calls
-        :rtype: tuple[int, float, np.ndarray, int]
+        :return: Number of steps, final step size, mean acceptance rate of the steps
+            of the move, and number of likelihood calls
+        :rtype: tuple[int, float, float, int]
         """
         n_dim = state["x"].shape[1]
         n_calls = 0
@@ -472,7 +474,7 @@ class PersistentSMC:
             if i >= self.n_cap_steps:
                 break
 
-        return i, float(sigma), alpha, n_calls
+        return i, float(sigma), float(np.mean(alpha_means)), n_calls
 
     def _tpcn_step(
         self, state: dict, kernel: tuple, sigma: float
@@ -550,13 +552,19 @@ class PersistentSMC:
     # Results
     # ---------------------------------------------------------------------------
     def posterior(
-        self, resample: bool = False
+        self, resample: bool = False, rng: np.random.Generator | None = None
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         """Posterior samples from all the iterations (persistent sampling).
 
         :param resample: If ``True``, return equally weighted samples (multinomial
             resampling of the trimmed importance weighted samples)
         :type resample: bool
+        :param rng: Random number generator used for the resampling, separate from
+            the one of the run so that resampling does not change a continued run.
+            Required if ``resample=True``
+        :type rng: np.random.Generator | None
+
+        :raises ValueError: If ``resample=True`` and no ``rng`` is given
 
         :return: ``(samples, weights, logl)``; ``weights`` are all equal to
             ``1/N`` if ``resample=True``
@@ -569,7 +577,9 @@ class PersistentSMC:
         samples, logl = samples[idx], logl[idx]
 
         if resample:
-            idx_r = self.rng.choice(
+            if rng is None:
+                raise ValueError("A random number generator is required to resample")
+            idx_r = rng.choice(
                 np.arange(len(weights)), size=len(samples), replace=True, p=weights
             )
             N = len(samples)
