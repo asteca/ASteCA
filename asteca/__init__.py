@@ -4,8 +4,18 @@ from pathlib import Path
 
 from .cluster import Cluster
 from .isochrones import Isochrones
+from .modules import HAS_NUMBA
+from .modules.warn import warn
 from .sampler import Sampler
 from .synthetic import Synthetic
+
+if not HAS_NUMBA:
+    warn(
+        "Numba was not found: ASteCA will use its slower pure NumPy functions. "
+        + "Installing Numba is highly recommended, it makes the generation of "
+        + "synthetic clusters and the parameter fitting considerably faster (e.g.: "
+        + "pip install 'asteca[all]')"
+    )
 
 # The order of this list sets the order of the classes in the API documentation, so
 # it is not sorted alphabetically
