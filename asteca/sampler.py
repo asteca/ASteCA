@@ -293,7 +293,7 @@ class Sampler:
             + f"accept {particles['accept']:.3f} | steps {particles['steps']:>3d}"
         )
 
-    def run(self, n_total: int = 256) -> None:
+    def run(self, n_total: int = 256, max_time: float | None = None) -> None:
         """Run the sampler.
 
         The run ends when the inverse temperature of the likelihood reaches ``1``
@@ -304,6 +304,17 @@ class Sampler:
         warning is issued if that limit is reached first. Calling this method again
         with a larger ``n_total`` continues the run.
 
+        If ``max_time`` is given, the run also ends once that many seconds have
+        elapsed, and the ``timed_out`` attribute is set to ``True`` (``False``
+        otherwise). The time is checked between iterations, so the limit can be
+        exceeded by the duration of one iteration (and of the initial draws from the
+        prior, which are always completed). A warning is issued if the run is stopped
+        before the particles sample the posterior (the posterior samples are then
+        reweighted from a tempered distribution and can be strongly biased), or before
+        ``n_total`` is reached. Calling this method again continues the run, with a
+        new time budget. As the number of iterations depends on the speed of the
+        machine, a run stopped by ``max_time`` is not reproducible with the same seed.
+
         The synthetic clusters are generated with the differential reddening model of
         the ``synthcl`` object (see :py:attr:`asteca.Synthetic.DR_distribution`) at
         the time of the first call, stored in the ``DR_distribution`` attribute.
@@ -311,10 +322,25 @@ class Sampler:
         :param n_total: Effective sample size of the distinct posterior samples
             required to stop the run
         :type n_total: int
+        :param max_time: Maximum run time in seconds of this call, or ``None`` (default)
+            for no limit
+        :type max_time: float | None
 
         :raises ValueError: If the run is continued after changing the differential
-            reddening model of the ``synthcl`` object
+            reddening model of the ``synthcl`` object, or if ``max_time`` is not
+            ``None`` or a positive number
         """
+        if max_time is not None:
+            if isinstance(max_time, bool) or not isinstance(
+                max_time, (int, float, np.integer, np.floating)
+            ):
+                raise ValueError(
+                    f"'max_time' must be None or a positive number, got {max_time!r}"
+                )
+            if not max_time > 0:
+                raise ValueError(f"'max_time' must be larger than 0, got {max_time}")
+            max_time = float(max_time)
+
         # The model can not change within a run (the samples of all the iterations
         # are combined)
         if self.DR_distribution is None:
@@ -329,8 +355,9 @@ class Sampler:
 
         self._print("\nRunning sampler...", 1)
         self._print(f"Diff reddening : {self.DR_distribution}", 1)
-        self._smc.run(n_total)
+        self._smc.run(n_total, max_time)
 
+        self.timed_out = bool(self._smc.timed_out)
         self.n_calls = int(self._smc.calls)
         self.n_iter = int(self._smc.t)
         self.logz = float(self._smc.logz)
@@ -358,6 +385,26 @@ class Sampler:
                 + "particles are rarely moved to new points. The statistics rest on "
                 + "fewer distinct samples than requested"
             )
+        if self.timed_out:
+            from .modules.warn import warn
+
+            beta = float(self._smc.current["beta"])
+            if 1.0 - beta >= 1e-4:
+                warn(
+                    f"The run reached max_time={max_time:g} s before the particles "
+                    + f"sampled the posterior (inverse temperature {beta:.4f} < 1). "
+                    + "The posterior samples are reweighted from a tempered "
+                    + "distribution and can be strongly biased: increase 'max_time', "
+                    + "or call run() again to continue the run"
+                )
+            else:
+                warn(
+                    f"The run reached max_time={max_time:g} s before the ESS of the "
+                    + f"distinct posterior samples ({self._smc.distinct_ess():.0f}) "
+                    + f"reached n_total={n_total}. The statistics rest on fewer "
+                    + "distinct samples than requested: call run() again to continue "
+                    + "the run"
+                )
         self._print("Sampler run completed")
 
     def posterior(self, resample: bool = False) -> tuple[np.ndarray, np.ndarray]:

@@ -36,7 +36,8 @@ Changes with respect to pocoMC's algorithm:
   the weights of identical points (i.e.: of the distinct points), is at least
   ``n_total``, with at most :py:data:`DISTINCT_MAX_ITERS` iterations at ``beta=1``
   per call to :py:meth:`PersistentSMC.run`. pocoMC uses the ESS of the weights, which
-  counts copies of the same point as independent samples.
+  counts copies of the same point as independent samples. Optionally, the run also
+  ends at the first iteration boundary after a maximum wall-clock time.
 
 Changes with respect to pocoMC's code, which do not change the results:
 
@@ -62,6 +63,7 @@ References:
   https://link.springer.com/article/10.1007/s11222-025-10682-y
 """
 
+import time
 from collections.abc import Callable
 from typing import TYPE_CHECKING
 
@@ -122,6 +124,10 @@ class PersistentSMC:
         # that call ended at DISTINCT_MAX_ITERS
         self._n_b1_start = 0
         self.capped = False
+        # Deadline of the current call to run() (a time.perf_counter() value, or
+        # None), and whether that call ended because the deadline was reached
+        self._deadline: float | None = None
+        self.timed_out = False
         self.log_like = log_like
         self.rng = rng
         self.callback = callback
@@ -183,15 +189,22 @@ class PersistentSMC:
     # ---------------------------------------------------------------------------
     # Main loop
     # ---------------------------------------------------------------------------
-    def run(self, n_total: int) -> None:
+    def run(self, n_total: int, max_time: float | None = None) -> None:
         """Run the sampler until the inverse temperature reaches ``1`` and the
         ESS of the distinct points of the persistent (importance weighted) samples is
         at least ``n_total`` (see the module's docstring). Calling it again with a
         larger ``n_total`` continues the run.
+
+        If ``max_time`` (seconds) is given, the run also ends at the first iteration
+        boundary after that time has elapsed since the start of this call (the warm-up
+        and the iteration in progress are completed), with ``timed_out`` set. Calling
+        it again continues the run, with a new time budget.
         """
         self.n_total = int(n_total)
         self._n_b1_start = self._n_iters_beta1()
         self.capped = False
+        self.timed_out = False
+        self._deadline = None if max_time is None else time.perf_counter() + max_time
 
         if self.warmup:
             self._warmup()
@@ -257,13 +270,23 @@ class PersistentSMC:
         self.warmup = False
 
     def _should_continue(self) -> bool:
-        """True while the termination criterion is not satisfied"""
+        """True while the termination criterion is not satisfied and the deadline (if
+        any) has not been reached"""
         if 1.0 - self.current["beta"] >= 1e-4:
-            return True
-        if self._n_iters_beta1() - self._n_b1_start >= DISTINCT_MAX_ITERS:
+            cont = True
+        elif self._n_iters_beta1() - self._n_b1_start >= DISTINCT_MAX_ITERS:
             self.capped = True
             return False
-        return self.distinct_ess() < self.n_total
+        else:
+            cont = self.distinct_ess() < self.n_total
+        if (
+            cont
+            and self._deadline is not None
+            and time.perf_counter() >= self._deadline
+        ):
+            self.timed_out = True
+            return False
+        return cont
 
     def _n_iters_beta1(self) -> int:
         """Number of stored iterations at inverse temperature 1"""
