@@ -26,8 +26,9 @@ minimum number of MCMC steps in each iteration (see :ref:`sampler_moves`), and a
 stopping rule that counts only distinct points (see :ref:`sampler_stop`). No extra
 packages are required.
 
-The likelihood is fixed: it is the one the sampler (and its ``temperature="auto"``
-rule) was tested and calibrated with. To use a different likelihood or distance, or a
+The likelihood is fixed: it is the one the sampler was tested with (the
+``temperature="auto"`` rule was calibrated with a previous version of its binning, see
+:ref:`sampler_temperature`). To use a different likelihood or distance, or a
 different sampler, see :ref:`own_lkl_sampler`.
 
 
@@ -56,14 +57,24 @@ The run ends when the particles sample the posterior and the posterior samples
 contain the equivalent of at least ``n_total`` independent distinct points (``256`` by
 default, see :ref:`sampler_stop`). Calling :py:meth:`asteca.Sampler.run` again
 with a larger ``n_total`` continues the run. The ``n_effective`` and ``n_active``
-arguments set the number of particles (``256`` and ``128`` by default). In our tests,
-these values took about half the time of twice as many particles, with the same
-accuracy and uncertainties, while halving them again made the uncertainties too small.
+arguments set the number of particles (``256`` and ``128`` by default). In our tests
+(100 simulated and 50 real clusters, with ``n_total=512``) these values took a little
+more than half the time of twice as many particles, with the same accuracy and
+uncertainties, while halving them again made the uncertainties too small.
+
+The ``max_time`` argument of :py:meth:`asteca.Sampler.run` sets a maximum run time in
+seconds, checked between iterations. A run stopped by it sets the ``timed_out``
+attribute to ``True`` and issues a warning (a strong one if the particles did not yet
+sample the posterior, as the posterior samples are then reweighted from a tempered
+distribution and can be strongly biased). Calling :py:meth:`asteca.Sampler.run` again
+continues the run, with a new time budget. As the number of iterations depends on the
+speed of the machine, a run stopped by ``max_time`` is not reproducible with the same
+seed.
 
 The cloud-in-cell binning of the likelihood (see :ref:`ref_binning`), the minimum
 number of MCMC steps and the stopping rule were selected with fits of 50 random UCC
-clusters: compared with the integer binning, the MCMC move and the stopping rule of
-pocoMC (used by previous versions), they take about 1.25 times the total run time, and
+clusters: compared with an integer binning (one bin per star) and with the MCMC move
+and the stopping rule of pocoMC, they take about 1.25 times the total run time, and
 every run has at least ~250 distinct posterior points, against a median of ~120 (and
 as few as 8) before.
 
@@ -113,6 +124,8 @@ took ~2-5% of the run time (~1% for uniform priors), more than compensated by th
 narrower posteriors, which needed fewer likelihood evaluations.
 
 
+.. _sampler_temperature:
+
 Temperature
 -----------
 
@@ -148,8 +161,14 @@ independent second color (e.g.: ``U-B`` added to ``B-V``) still reduces the erro
 ``loga, dm, met`` by about half.
 
 This is a **heuristic rule**, not derived from first principles: it was calibrated on
-simulated clusters (so that the 16th-84th percentile range contains the true values
-for close to 68% of them) and checked on a set of real clusters.
+simulated clusters and checked on a set of real clusters, with the previous integer
+binning of the likelihood (one bin per star), where the 16th-84th percentile range
+contained the true values for about 83% of the simulated clusters with more than
+``150`` stars. With the current cloud-in-cell binning (see :ref:`ref_binning`) the same
+values give somewhat wider intervals (about 90%), i.e.: the uncertainties are
+conservative. Halving the temperatures for more than ``150`` stars recovered the
+previous coverage on two of three sets of simulated clusters, but fell to about 70% on
+the third, so the values were kept.
 
 
 Faster runs
@@ -173,11 +192,13 @@ generates the synthetic clusters of its models and evaluates their log-likelihoo
 which also speeds up clusters with many stars, where the cost of each model is
 dominated by the actual computation. The number of threads is set with the
 ``n_threads`` argument (ignored if numba is not installed). By default
-(``n_threads=None``) numba's own setting is used, which is one thread per CPU core
+(``n_threads=None``) numba's own setting is used, which is one thread per logical CPU
 unless changed with the ``NUMBA_NUM_THREADS`` environment variable (set before
 importing ``asteca``) or with ``numba.set_num_threads()``; ``n_threads`` can not be
 larger than ``NUMBA_NUM_THREADS``. With ``n_threads=1`` the models are evaluated
-serially.
+serially. On CPUs with simultaneous multithreading (hyper-threading), using one thread
+per physical core instead (e.g.: ``n_threads=4`` on a 4-core, 8-thread CPU) can be
+faster.
 
 .. code-block:: python
 
@@ -304,8 +325,9 @@ stored in the ``names`` attribute.
 
 After a run, the object also stores the best solution found (``best_params``) and its
 distance (``best_dist``, see :ref:`plr`), the number of iterations (``n_iter``) and
-likelihood calls (``n_calls``), and the log-evidence estimate (``logz``), which can be
-used to compare models fitted to the same observed cluster. The effective sample size
+likelihood calls (``n_calls``), the log-evidence estimate (``logz``), which can be
+used to compare models fitted to the same observed cluster, and whether the run was
+stopped by ``max_time`` (``timed_out``). The effective sample size
 of the posterior samples is returned by :py:meth:`asteca.Sampler.summary`.
 
 The distance ``best_dist`` can not be compared across observed clusters. To assess
@@ -337,7 +359,8 @@ The mean extinction of the stars is:
 
 where :math:`\bar{f}` is the mean fraction of ``DR`` received by the stars, which
 depends on the differential reddening model: ``0.5`` for ``foreground`` and ``0.375``
-for ``internal`` (see the table in :ref:`dr_models`). When ``DR`` is fitted, this is
+for ``internal`` (the means of the distributions of the fractions :math:`f` described
+in :ref:`dr_models`). When ``DR`` is fitted, this is
 a more robust value to report than ``Av``.
 
 Its statistics are returned by :py:meth:`asteca.Sampler.summary` in the ``A_mean``
@@ -452,8 +475,11 @@ do not change for different synthetic data.
 The last term depends on :math:`M`, the total number of synthetic stars. Once the
 :py:class:`asteca.Synthetic` object is calibrated, every synthetic cluster generated
 by :py:meth:`asteca.Synthetic.generate` contains the same number of stars as the
-observed cluster (with valid photometry), i.e.: :math:`M=N`, and this term is a
-constant that can also be discarded.
+observed cluster (with valid photometry), i.e.: :math:`M=N`, and this term is
+(nearly) a constant that can also be discarded. Strictly, :math:`M` is the number of
+synthetic stars inside the Hess diagram, which is smaller than :math:`N` when some
+synthetic stars fall outside of the range of the observed CMD; including this term was
+tested and does not change the results.
 
 .. important::
 
@@ -470,8 +496,8 @@ likelihood ratio:
     \log(p)\approx \sum_i^B \left[LogGamma(n_i+m_i+\frac{1}{2}) - LogGamma(m_i+\frac{1}{2}) \right]
 
 
-This likelihood is normalized and inverted into a distance, so that the best value is
-``0`` and the worst value is ``1``:
+This likelihood is normalized and inverted into a distance, so that an exact match
+gives ``0`` and no overlap gives ``1``:
 
 .. math::
 
@@ -481,7 +507,9 @@ where :math:`\log(p)_{max}` is the value obtained comparing the observed cluster
 itself (:math:`m_i=n_i`), and :math:`\log(p)_{min}` is the value obtained when no
 synthetic star falls in any of the bins occupied by observed stars (:math:`m_i=0`).
 Hence :math:`d=0` means an exact match, and :math:`d=1` means that the synthetic and
-observed clusters do not overlap at all in the CMD. This puts the end points of the
+observed clusters do not overlap at all in the CMD. As the sum is not maximized exactly
+at :math:`m_i=n_i` when the counts are small, a synthetic cluster can occasionally give
+a slightly negative distance (e.g.: ``-0.004``). This puts the end points of the
 distance on the same scale for all clusters, but the values in between are still not
 comparable across clusters: the distance obtained for a correct model depends on the
 number of stars and on the binning (see :ref:`cmd_overlap`).
@@ -497,9 +525,9 @@ set to:
     d = 1 + \left(\frac{\tilde{G}_{obs} - \tilde{G}_{syn}}{\Delta G}\right)^2 +
     \left(\frac{\tilde{C}_{obs} - \tilde{C}_{syn}}{\Delta C}\right)^2
 
-where :math:`\tilde{G}` and :math:`\tilde{C}` are the median magnitude and color of
-the observed and synthetic clusters, and :math:`\Delta G` and :math:`\Delta C` are the
-widths of the magnitude and color ranges of the observed Hess diagram. The latter
+where :math:`\tilde{G}` and :math:`\tilde{C}` are the median magnitude and (first)
+color of the observed and synthetic clusters, and :math:`\Delta G` and :math:`\Delta C`
+are the widths of the magnitude and (first) color ranges of the observed Hess diagram. The latter
 put both dimensions on the same scale, so that the magnitude (which usually spans a
 much larger range) does not dominate over the color. Hence any synthetic cluster with
 some overlap (:math:`d<1`) is always considered better than any synthetic cluster with
@@ -519,7 +547,7 @@ relative to its maximum value and divided by the ``temperature`` :math:`T`:
 
     \log L = -d\,\frac{\log(p)_{max} - \log(p)_{min}}{T}
 
-so that ``0`` is again the best value. For synthetic clusters that overlap the
+so that ``0`` is again (nearly) the best value. For synthetic clusters that overlap the
 observed one this is simply :math:`(\log(p) - \log(p)_{max})/T`.
 
 

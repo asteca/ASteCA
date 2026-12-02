@@ -88,7 +88,7 @@ class Sampler:
         evaluated serially. If larger than ``1``, they are distributed among that
         number of threads for the duration of each batch (numba's previous setting is
         restored afterwards). If ``None``, numba's current setting is used: by default
-        one thread per CPU core, which can be changed with the ``NUMBA_NUM_THREADS``
+        one thread per logical CPU, which can be changed with the ``NUMBA_NUM_THREADS``
         environment variable (before importing ``asteca``) or with
         ``numba.set_num_threads()``. It can not be larger than ``NUMBA_NUM_THREADS``
     :type n_threads: int | None

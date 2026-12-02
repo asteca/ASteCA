@@ -689,7 +689,8 @@ class Tremmel:
 
     def log_lkl(self, synth_clust: np.ndarray, temperature: float = 1.0) -> float:
         """Log-likelihood relative to its maximum, divided by the ``temperature``:
-        ``(lkl - max_lkl) / temperature``, so that ``0`` is the best value.
+        ``(lkl - max_lkl) / temperature``, so that ``0`` corresponds to an exact match
+        (with small counts a synthetic cluster can give a slightly positive value).
 
         This equals ``-d * (max_lkl - min_lkl) / temperature``, where
         ``d = (max_lkl - lkl) / (max_lkl - min_lkl)`` is the normalized distance
@@ -708,7 +709,7 @@ class Tremmel:
             :py:class:`asteca.Sampler`)
         :type temperature: float
 
-        :return: Log-likelihood value, ``0`` is the best value
+        :return: Log-likelihood value, ``0`` for an exact match
         :rtype: float
         """
         # Ignore any extra columns beyond the main photometry

@@ -3,10 +3,10 @@
 Installation
 ############
 
-**ASteCA** is a pure Python package. It can be installed locally or in a
-`Google Colaboratory <https://colab.google/>`_ notebook. For a local installation
-it is recommended to install it in its own environment, so that its dependencies do
-not conflict with those of other packages. Any of the tools below can be used for
+**ASteCA** is a pure Python package that requires Python 3.12 or later. It can be
+installed locally or in a `Google Colaboratory <https://colab.google/>`_ notebook.
+For a local installation it is recommended to install it in its own environment, so
+that its dependencies do not conflict with those of other packages. Any of the tools below can be used for
 this; `uv`_ is the recommended one.
 
 All the commands below install ``asteca[all]``, i.e.: **ASteCA** together with its

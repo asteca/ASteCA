@@ -52,8 +52,8 @@ can be passed when creating the object are:
   (``nan``) are kept
 
 The resulting ``my_field`` object, assumed here to be an observed field containing a
-cluster, can be processed to extract a given cluster's structural properties such as
-its center coordinates and radius (see :ref:`structure`).
+cluster, can be processed to estimate a given cluster's center coordinates (see
+:ref:`structure`; the radius is currently set by the user).
 
 The :py:class:`asteca.Cluster` class also contains methods to obtain the estimated
 number of members (see :ref:`nmembers`), as well as their membership probabilities
@@ -171,7 +171,7 @@ These attributes can also be manually set if necessary, for example:
 
 .. important::
 
-    A method to estimate the cluster's radius  will be added in future versions.
+    A method to estimate the cluster's radius will be added in future versions.
     In the meantime you can manually add the attribute with:
 
     .. code-block:: python
@@ -181,7 +181,7 @@ These attributes can also be manually set if necessary, for example:
     where the value is always assumed to be in **units of degrees**.
 
 See the :ref:`structure_ntbk` tutorial for a step-by-step example of how to estimate the
-cluster's center and radius.
+cluster's center, and to set its radius.
 
 
 
@@ -191,11 +191,11 @@ Number of members
 =================
 
 Estimating the number of members for a given cluster is a crucial previous step before
-the membership analysis. Currently **ASteCA** integrates two methods to perform this
+the membership analysis. Currently **ASteCA** integrates two algorithms to perform this
 estimation, as shown in :py:meth:`asteca.Cluster.get_nmembers`.
 
-There are currently two algorithms available for the estimation of the true number
-of members associated to a given cluster. The default algorithm is called ``ripley``. It was originally introduced along with the ``fastMP`` membership method
+The default algorithm is called ``ripley``. It was originally introduced along with
+the ``fastMP`` membership method
 in `Perren et al. (2023) <https://academic.oup.com/mnras/article/526/3/4107/7276628>`__.
 It requires ``(ra, dec, pmra, pmde, plx)`` data and their center estimates
 (``radec_c, pms_c, plx_c``). Ripley's K-function assumes a rectangular frame: if the

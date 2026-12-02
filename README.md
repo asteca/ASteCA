@@ -12,11 +12,15 @@
 **ASteCA** is a package designed to automate the usual analysis applied on star
 clusters, in order to estimate their characteristics and fundamental parameters.
 
-Install with:
+Install with (Python 3.12 or later):
 
 ```
-pip install asteca
+pip install "asteca[all]"
 ```
+
+The `[all]` extra installs [Numba](https://numba.pydata.org/), which is optional but
+highly recommended: it makes the generation of synthetic clusters and the parameter
+fits considerably faster.
 
 See the [documentation](https://asteca.github.io) for more details. If you use this
 package in your research, please cite its accompanying [article][1] using the following

@@ -411,12 +411,18 @@ class Cluster:
         center coordinates as the point(s) of maximum density. Algorithms:
 
         - ``knn_5d``: Estimates the 5-dimensional center values (in
-          ``ra, dec, pmra, pmde, plx``). First, the proper motions center is estimated
-          (or taken from ``pms_c``), and the stars closest to it and to the given
-          ``radec_c`` and/or ``plx_c`` values are selected (10% of the stars, between
-          25 and 250). The center is then the median position of the 25 selected stars
-          with the largest nearest-neighbor densities (estimated in
-          ``ra, dec, pmra, pmde``, with ``k=25``).
+          ``ra, dec, pmra, pmde, plx``), working in galactic coordinates
+          ``(lon, lat)`` instead of ``(ra, dec)``. First, the proper motions center is
+          estimated as the maximum of their 2D histogram, iteratively zoomed in (around
+          ``pms_c`` if given, which is only used to guide the zoom). The stars used for
+          it are those closest to the given ``radec_c`` and/or ``plx_c``; if neither is
+          given and the frame contains more than 250 stars, the 500 stars closest to
+          the median position of the frame are used, i.e.: the cluster is assumed to be
+          near the center of the frame. Then the stars closest to the proper motions
+          center and to the given ``radec_c`` and/or ``plx_c`` values are selected (10%
+          of the stars, between 25 and 250). The center is the median position of the
+          25 selected stars with the largest nearest-neighbor densities (estimated in
+          ``lon, lat, pmra, pmde``, with ``k=25``).
         - ``kde_2d``: Estimates the 2-dimensional center values (either in ``(ra, dec)``
           or in ``(pmra, pmde)``; determined by the ``data_2d`` argument) using a
           Kernel Density Estimator (KDE).

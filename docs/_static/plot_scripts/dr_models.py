@@ -1,6 +1,5 @@
 """Figures for the 'foreground' and 'internal' differential reddening models,
-A = Av + f*DR (run from this folder). The fits to observed clusters figure
-(dr_models_fits.webp) was made separately, from pocoMC fits of UCC members."""
+A = Av + f*DR (run from this folder)."""
 
 import sys
 

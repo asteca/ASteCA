@@ -162,7 +162,7 @@ def extract_reference_stars(
     data_5d = norm_data(lon, lat, pmRA, pmDE, plx, xy_c, vpd_c, plx_c, data_iqr)
     st_idx = st.get_Nd_dists(CENTS_5D, data_5d)[:N_cluster]
 
-    # Compute the normalized 2D distances of all stars to the centers
+    # Compute the normalized 5D distances of all stars to the centers
     ref_dist = np.linalg.norm(data_5d, axis=1)
 
     # Mask of the stars in the reference selection

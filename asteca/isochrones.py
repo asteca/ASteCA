@@ -47,7 +47,7 @@ class Isochrones:
     :type z_to_FeH: float | None
     :param parsec_rm_stages: If the isochrones are PARSEC, this value indicates which
         stages should be removed (all equal or larger than this value). The value is
-        set to ``9.0`` by default which corresponds to the  *post_AGB* stage still
+        set to ``9.0`` by default which corresponds to the *post_AGB* stage still
         "`in preparation <http://stev.oapd.inaf.it/cmd/faq.html>`__"
     :type parsec_rm_stages: float
     :param column_names: Column names for the initial mass, metallicity, age, and EEP
@@ -56,8 +56,10 @@ class Isochrones:
         with no EEPs. Example for PARSEC:
         ``{"mass_col": "Mini", "met_col": "Zini", "age_col": "logAge", "eep_col": None}``.
         This dictionary is defined internally in **ASteCA** and should only be given
-        by the user if the isochrone service changes its format and the `isochrones`
-        class fails to load the files
+        by the user if the isochrone service changes its format and the
+        :py:class:`Isochrones` class fails to load the files. For MIST (``met_col``)
+        and BASTI (``met_col, age_col``) these are the labels of the values in the
+        files' headers, not column names
     :type column_names: dict | None
     :param verbose: Verbose level. A value of ``0`` hides all output
     :type verbose: int

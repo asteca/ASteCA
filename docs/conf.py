@@ -50,7 +50,6 @@ extensions = [
 myst_enable_extensions = ["dollarmath", "amsmath"]
 
 #  automodapi
-numpydoc_show_class_members = False
 automodapi_toctreedirnm = "build/api"
 
 # https://myst-nb.readthedocs.io/en/v0.12.2/use/execute.html

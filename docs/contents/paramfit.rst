@@ -30,7 +30,7 @@ The :ref:`paramfit_emcee_ntbk` notebook uses the `emcee`_ library (affine-invari
 ensemble MCMC), with a Poisson likelihood defined by the user, and shows how to check
 the convergence of an MCMC run.
 
-All the tutorials show how to set up the fitting process, run it, and extract the
+These three tutorials show how to set up the fitting process, run it, and extract the
 parameter estimates (medians and standard deviations) from the results.
 
 The :ref:`paramfit_gof_ntbk` notebook shows how to assess the goodness of fit of the
