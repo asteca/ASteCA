@@ -71,8 +71,9 @@ class Sampler:
     :param temperature: Likelihood temperature, the log-likelihood is divided by
         this value. Values larger than ``1`` widen the posterior (by a factor of about
         ``sqrt(temperature)``). If ``"auto"`` (default), it is selected from the
-        number ``N``
-        of stars in the observed cluster: ``1`` for ``N<=150``, ``2`` for
+        number ``N`` of stars in the observed cluster with valid photometry (the
+        ``N_stars_obs`` shown by :py:meth:`asteca.Synthetic.calibrate`): ``1`` for
+        ``N<=150``, ``2`` for
         ``N<=400``, and ``4`` above. These values are multiplied by the number of
         colors (i.e.: doubled if a second color is defined)
     :type temperature: float | str
@@ -211,8 +212,9 @@ class Sampler:
                     "'temperature' must be a positive number or 'auto', got "
                     + f"'{temperature}'"
                 )
-            # Number of observed stars, as in the calibration of AUTO_TEMPERATURES
-            N = len(obs.mag)
+            # Number of observed stars with valid photometry (the number of stars of
+            # the synthetic clusters), as in the calibration of AUTO_TEMPERATURES
+            N = self._engine.N_synth
             # One Hess diagram per color in the likelihood, see AUTO_TEMPERATURES
             N_colors = sum(c is not None for c in obs.colors)
             temperature = N_colors * next(t for n, t in AUTO_TEMPERATURES if N <= n)

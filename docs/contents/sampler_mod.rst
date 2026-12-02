@@ -128,7 +128,9 @@ few members, on the other hand, values larger than ``1`` give uncertainties that
 too large and worse fits.
 
 With ``temperature="auto"`` (the default) the value is selected from the number
-:math:`N` of stars in the observed cluster:
+:math:`N` of stars in the observed cluster with valid photometry (the ``N_stars_obs``
+value shown by :py:meth:`asteca.Synthetic.calibrate`, which is also the number of stars
+of the synthetic clusters):
 
 ============================  ===============
 :math:`N`                     ``temperature``
