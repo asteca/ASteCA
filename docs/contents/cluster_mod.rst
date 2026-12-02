@@ -48,8 +48,8 @@ can be passed when creating the object are:
   :ref:`membership_module`)
 - ``max_mag`` or ``max_mag_perc`` (only one of them): the stars fainter than the given
   magnitude, or than the given percentile of the magnitude distribution, are removed
-  when the object is created. Stars with no magnitude value (``nan``) are also removed
-  when this cut is applied
+  when the object is created (requires ``mag``). Stars with no magnitude value
+  (``nan``) are kept
 
 The resulting ``my_field`` object, assumed here to be an observed field containing a
 cluster, can be processed to extract a given cluster's structural properties such as

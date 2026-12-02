@@ -38,10 +38,11 @@ class Cluster:
     :type dec: np.ndarray | None
     :param mag: Array that contains the magnitude
     :type mag: np.ndarray | None
-    :param max_mag: Maximum magnitude to be considered for the cluster
+    :param max_mag: Maximum magnitude to be considered for the cluster (stars with a
+        ``nan`` magnitude are kept). Requires ``mag``
     :type max_mag: float | None
     :param max_mag_perc: Maximum magnitude percentile. Either this or ``max_mag`` (or
-        both) must be None
+        both) must be None. Requires ``mag``
     :type max_mag_perc: float | None
     :param e_mag: Array that contains the magnitude's uncertainty
     :type e_mag: np.ndarray | None
@@ -78,16 +79,20 @@ class Cluster:
 
         - ``cluster_name`` is provided but ``UCC_members_file`` is not,
         - ``cluster_name`` is not found in ``UCC_members_file``,
-        - both ``max_mag`` and ``max_mag_perc`` are provided,
+        - both ``max_mag`` and ``max_mag_perc`` are provided, or one of them is
+          provided without ``mag``,
         - ``color2`` is provided but ``color`` is not,
         - a data array is provided without its uncertainty, or with uncertainties
-          that are not ``>0``,
-        - the data arrays have different lengths, or are empty,
-        - no stars remain after the maximum magnitude cut
+          that are not ``>0``, or an uncertainty is provided without its data array,
+        - the data arrays (including the uncertainties) are not one-dimensional,
+          have different lengths, or are empty,
+        - no star has a magnitude below the maximum magnitude cut
+    :raises TypeError: If ``UCC_members_file`` is not a ``pandas.DataFrame`` or
+        ``cluster_name`` is not a string
 
     """
 
-    def __init__(
+    def __init__(  # noqa: DOC503, RUF100
         self,
         cluster_name: str | None = None,
         UCC_members_file: pd.DataFrame | None = None,
@@ -173,6 +178,13 @@ class Cluster:
 
         if self.max_mag is not None and self.max_mag_perc is not None:
             raise ValueError("Only one of 'max_mag' or 'max_mag_perc' can be provided")
+        # The UCC members file always contains the magnitude
+        if (
+            (self.max_mag is not None or self.max_mag_perc is not None)
+            and self.cluster_name is None
+            and self.mag is None
+        ):
+            raise ValueError("'max_mag' and 'max_mag_perc' require the 'mag' array")
 
         if self.cluster_name is not None:
             self._print(f"\nInstantiating cluster '{self.cluster_name}'")
@@ -300,16 +312,18 @@ class Cluster:
         ]
 
         # Extract data from defined arrays
-        cols_read, N_stars_lst = [], []
+        cols_read, shapes = [], {}
         for name, err_name in pairs:
             if getattr(self, name) is None:
+                if err_name is not None and getattr(self, err_name) is not None:
+                    raise ValueError(f"'{err_name}' was provided without '{name}'")
                 continue
             if name == "star_id":
                 arr = np.asarray(getattr(self, name), dtype=str)
             else:
                 arr = np.asarray(getattr(self, name), dtype=float)
             setattr(self, name, arr)
-            N_stars_lst.append(len(arr))
+            shapes[name] = arr.shape
 
             if err_name is not None:
                 err = getattr(self, err_name)
@@ -319,16 +333,25 @@ class Cluster:
                 if (err_arr <= 0).any():
                     raise ValueError(f"{name} uncertainties must be > 0")
                 setattr(self, err_name, err_arr)
+                shapes[err_name] = err_arr.shape
             cols_read += [name, err_name]
 
         # Drop None values from list
         cols_read = [col for col in cols_read if col is not None]
 
-        if not N_stars_lst:
+        if not shapes:
             raise ValueError("No data arrays provided")
-        if len(set(N_stars_lst)) > 1:
-            raise ValueError("Data arrays have different lengths")
-        if N_stars_lst[0] == 0:
+        not_1d = [k for k, shape in shapes.items() if len(shape) != 1]
+        if not_1d:
+            raise ValueError(
+                f"Data arrays must be one-dimensional: {', '.join(not_1d)}"
+            )
+        if len({shape[0] for shape in shapes.values()}) > 1:
+            raise ValueError(
+                "Data arrays have different lengths: "
+                + ", ".join(f"{k}={shape[0]}" for k, shape in shapes.items())
+            )
+        if next(iter(shapes.values()))[0] == 0:
             raise ValueError("Arrays are empty")
 
         mag_lim, N_stars = None, len(getattr(self, cols_read[0]))
@@ -342,14 +365,14 @@ class Cluster:
         self, cols_read: list, mag_arr: np.ndarray
     ) -> tuple[float | None, int]:
         """Apply the maximum magnitude cut (``max_mag`` or ``max_mag_perc``) to all the
-        data arrays read.
+        data arrays read. Stars with a ``nan`` magnitude are kept.
 
         :param cols_read: Names of the attributes (data arrays) to cut
         :type cols_read: list
         :param mag_arr: Array of magnitudes used to apply the cut
         :type mag_arr: np.ndarray
 
-        :raises ValueError: If no stars remain after the cut
+        :raises ValueError: If no star has a magnitude below the limit
 
         :return: Magnitude limit applied (``None`` if no cut is applied) and number of
             stars kept
@@ -362,8 +385,9 @@ class Cluster:
         else:
             return None, len(mag_arr)
 
-        mask = mag_arr <= mag_lim
-        if not mask.any():
+        # Stars with no magnitude (nan) are kept: they are not fainter than the limit
+        mask = ~(mag_arr > mag_lim)
+        if not (mag_arr <= mag_lim).any():
             raise ValueError(
                 f"No stars with magnitude <= {mag_lim} found in provided data"
             )
@@ -519,9 +543,8 @@ class Cluster:
         :raises ValueError: If required attributes are missing or if ``algo``
             argument is not recognized
         """
-        for k in ("ra", "dec", "radec_c"):
-            if hasattr(self, "radec_c") is False:
-                raise ValueError(f"'{k}' must be present as a 'cluster' attribute")
+        if hasattr(self, "radec_c") is False:
+            raise ValueError("'radec_c' must be present as a 'cluster' attribute")
         if self.ra is None or self.dec is None:
             raise AttributeError("Arrays '(ra, dec)' must be not None")
 
@@ -743,7 +766,8 @@ class Cluster:
         :param eq_to_gal: Convert ``(RA, DEC)`` to ``(lon, lat)``. Useful for clusters
             with large ``DEC`` values to reduce the frame's distortion
         :type eq_to_gal: bool
-        :param seed: Random seed. If ``None`` a random integer will be generated and used
+        :param seed: Random seed. If ``None`` a random integer will be generated, used
+            and printed (if ``verbose>1``)
         :type seed: int | None
         :param mag_correct: If ``True``, remove the bias towards stars with small
             uncertainties (i.e.: brighter stars). The probabilities are adjusted so that
@@ -782,6 +806,8 @@ class Cluster:
         if N_runs < 10:
             raise ValueError("Parameter 'N_runs' should be >= 10")
 
+        if seed is None:
+            seed = int(np.random.randint(0, 100_000))
         rng = np.random.default_rng(seed)
 
         from .modules import structure as st
@@ -808,6 +834,7 @@ class Cluster:
         self._print(f"fixed_centers  : {fixed_centers}", 1)
         self._print(f"N_cluster      : {self.N_cluster}", 1)
         self._print(f"N_resample     : {N_runs}", 1)
+        self._print(f"Random seed    : {seed}", 1)
 
         # Generate input data array for fastMP
         X = np.array(
@@ -859,7 +886,7 @@ class Cluster:
         :type prob_min: float | None
         :param N_prob_max: Maximum number of members to select based on probability. The
             top ``N_prob_max`` stars with the highest probabilities will be selected as
-            members.
+            members (stars with ``nan`` probabilities are ranked last).
         :type N_prob_max: int | None
 
         :raises AttributeError: If the ``probs`` attribute is not defined
@@ -889,6 +916,10 @@ class Cluster:
 
         # If only 'N_prob_max' is not None, use it
         if N_prob_max is not None:
+            if isinstance(N_prob_max, bool) or not isinstance(
+                N_prob_max, (int, np.integer)
+            ):
+                raise ValueError("'N_prob_max' must be a positive integer")
             if N_prob_max > N_all:
                 raise ValueError(
                     f"'N_prob_max' ({N_prob_max}) cannot be greater than the total"
@@ -897,8 +928,9 @@ class Cluster:
             if N_prob_max <= 0:
                 raise ValueError("'N_prob_max' must be a positive integer")
 
-            # Sort probabilities and select top N_prob_max
-            sorted_indices = np.argsort(self.probs)[::-1]
+            # Sort probabilities and select top N_prob_max ('nan' values ranked last)
+            probs = np.where(np.isnan(self.probs), -np.inf, self.probs)
+            sorted_indices = np.argsort(probs)[::-1]
             msk = np.zeros_like(self.probs, dtype=bool)
             msk[sorted_indices[:N_prob_max]] = True
             self._print(f"\nTop {N_prob_max} members selected based on probability")
@@ -915,8 +947,11 @@ class Cluster:
 
         new_cluster = Cluster(verbose=0)
 
-        # Apply msk to a copy of the attributes of this object
+        # Apply msk to a copy of the attributes of this object. The indexes of the
+        # members found by get_nmembers() refer to the stars of this object only
         for attr, arr in vars(self).items():
+            if attr == "ripley_idx_selected":
+                continue
             # Only apply mask to array attributes with the same length as N_stars
             if isinstance(arr, np.ndarray) and len(arr) == self.N_stars:
                 setattr(new_cluster, attr, arr[msk])
