@@ -762,7 +762,8 @@ class Cluster:
         estimates in ``(RA, DEC)``, as well as ``(pmRA, pmDE)`` and ``plx`` are
         required (see :py:meth:`get_center`), along with the number of members
         ``N_cluster`` (see :py:meth:`get_nmembers`). The estimated probabilities are
-        stored in the ``probs`` attribute.
+        stored in the ``probs`` attribute, overwriting any values already stored there
+        (with a warning).
 
         :param fixed_centers: If ``True`` the center values (radec_c, pms_c, plx_c)
             stored in the object will be kept fixed throughout the process
@@ -868,6 +869,8 @@ class Cluster:
         )
 
         self._print(out_mssg, 1)
+        if self.probs is not None:
+            warn("The existing values in the 'probs' attribute will be overwritten")
         self.probs = probs
         if mag_correct:
             self._print(

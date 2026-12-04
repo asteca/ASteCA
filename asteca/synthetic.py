@@ -654,7 +654,11 @@ class Synthetic:
         - Mass assuming the star is a blue straggler (``mass_bss``), if
           ``isochs_young`` is given
         - Probabilities of being a single system, a binary system, or a blue
-          straggler (``single_prob, binar_prob, bss_prob``; these add up to ``1``)
+          straggler (``single_prob, binar_prob, bss_prob``; these add up to ``1``):
+          the fractions of the synthetic clusters that classify the star as each.
+          In each synthetic cluster the star is a blue straggler if it is in its BSS
+          region (see below), otherwise a binary system if its closest synthetic star
+          is a binary system, and a single system otherwise
 
         Cluster properties (``cluster`` key of the returned dictionary):
 
@@ -662,8 +666,9 @@ class Synthetic:
           observed stars follows a Poisson-binomial distribution given by their
           ``binar_prob`` values, which is computed exactly
         - ``binar_fr_models``: total binary fraction of each sampled synthetic
-          cluster, i.e.: the fraction of the observed stars matched to a binary
-          system (weighted by ``1-bss_prob``). Unlike ``binar_fr``, its spread
+          cluster, i.e.: the fraction of the observed stars it classifies as binary
+          systems (matched to a binary system and outside of its BSS region). Unlike
+          ``binar_fr``, its spread
           includes the uncertainty in the fundamental parameters
         - ``N_bss``: number of blue stragglers, from the Poisson-binomial distribution
           given by the ``bss_prob`` values
@@ -886,7 +891,7 @@ class Synthetic:
             "limits": self._engine.sampling_ranges,
         }
 
-        stars, m2_obs, valid = sst.per_star_properties(
+        stars, is_binar, valid = sst.per_star_properties(
             obs.mag,
             obs.e_mag,
             obs.colors,
@@ -917,11 +922,10 @@ class Synthetic:
         binar_p, bss_p = stars["binar_prob"][valid], stars["bss_prob"][valid]
         binar_fr = sst.poisson_binomial_percentiles(binar_p) / N_valid
         N_bss = sst.poisson_binomial_percentiles(bss_p)
-        # Binary fraction of each sampled model. The binary systems are weighted by
-        # (1 - bss_prob), as the 'binar_prob' values
-        binar_fr_models = (np.isfinite(m2_obs[:, valid]) * (1.0 - bss_p)).sum(
-            axis=1
-        ) / N_valid
+        # Binary fraction of each sampled model: the fraction of the observed stars
+        # classified as binary systems by it (matched to a binary system and outside
+        # of its BSS region), as the 'binar_prob' values
+        binar_fr_models = is_binar[:, valid].sum(axis=1) / N_valid
 
         # Use the position of the observed cluster if no ambient density or
         # coordinates are given
@@ -975,11 +979,7 @@ class Synthetic:
         return {"stars": stars, "cluster": cluster}
 
     def get_isochrone(
-        self,
-        fit_params: dict,
-        color_idx: int = 0,
-        full_track: bool = False,
-        N_stars: int = 1000,
+        self, fit_params: dict, color_idx: int = 0, full_track: bool = False
     ) -> np.ndarray:
         """Generate an isochrone for plotting.
 
@@ -989,18 +989,6 @@ class Synthetic:
         and moved by the extinction ``Av`` (and ``Rv``) with no differential
         reddening. ``DR`` is ignored, so the isochrone marks the least extincted edge
         of the synthetic cluster. It contains only single systems.
-
-        The upper end of the isochrone is cut to match the synthetic cluster
-        generated with these parameters: the maximum mass is the percentile (from
-        95 to 100) of the synthetic masses for which the brightest point of the
-        isochrone is closest to the brightest synthetic star. This removes the
-        massive, short lived end of the track, rarely populated when a finite number
-        of stars is sampled from the IMF. If the object was calibrated with
-        :py:meth:`calibrate`, this synthetic cluster has the number of stars, the
-        maximum magnitude and the uncertainties of the observed cluster; otherwise it
-        has ``N_stars`` stars. If the synthetic cluster is empty (e.g.: the whole
-        isochrone is fainter than the maximum magnitude), the cut can not be applied
-        and the full isochrone is returned with a warning.
 
         A ``ValueError`` is raised in the same cases as :py:meth:`generate` (e.g.:
         parameters outside of their valid ranges), and if ``color_idx`` is not ``0``,
@@ -1020,11 +1008,6 @@ class Synthetic:
         :param full_track: If ``True``, return the full isochrone (i.e.: do not apply
             the maximum mass cut)
         :type full_track: bool
-        :param N_stars: Number of stars of the synthetic cluster used for the maximum
-            mass cut. Only used if the object was not calibrated; after calling
-            :py:meth:`calibrate` the number of observed stars (with valid photometry)
-            is used and this argument is ignored
-        :type N_stars: int
 
         :return: Array of shape ``(2, N_points)`` with the magnitude (first row) and
             the selected color (second row) of the isochrone
@@ -1032,6 +1015,11 @@ class Synthetic:
         """
         self._check_color_idx(color_idx)
 
+        # Number of stars of the synthetic cluster used for the maximum
+        # mass cut. Only used if the object was not calibrated; after calling
+        # calibrate() the number of observed stars (with valid photometry)
+        # is used and this argument is ignored
+        N_stars = 1000
         # Generate displaced isochrone and full synthetic CMD array
         isochrone, full_arr = self._synth_one(fit_params, N_stars, isoch_flag=True)
 
@@ -1043,8 +1031,8 @@ class Synthetic:
             # No synthetic stars were generated (e.g.: all the isochrone is below
             # the maximum magnitude), the max mass filter can not be applied
             warn(
-                "The synthetic cluster for these parameters is empty, returning "
-                + "the full isochrone",
+                "The synthetic cluster generated with these parameters is empty, "
+                + "returning the full isochrone",
                 stacklevel=2,
             )
             return np.array(isochrone)[[0, color_idx + 1]]

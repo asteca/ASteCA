@@ -147,9 +147,10 @@ def per_star_properties(
     :param rng: Random number generator
     :type rng: np.random.Generator
 
-    :return: Dictionary of per-star arrays, the secondary masses assigned to the
-        observed stars by each synthetic cluster (``nan`` for single systems), and
-        the mask of the stars with valid photometry
+    :return: Dictionary of per-star arrays, the mask of the observed stars
+        classified as binary systems by each synthetic cluster (matched to a binary
+        system and outside of its BSS region), with shape ``(N_models, N_stars)``,
+        and the mask of the stars with valid photometry
     :rtype: tuple[dict, np.ndarray, np.ndarray]
     """
     # Stellar masses
@@ -162,16 +163,18 @@ def per_star_properties(
         synthcls,
     )
 
-    # Binary probabilities
-    binar_probs = binary_probabilities(m2_obs)
-
-    # BSS probabilities
-    bss_probs = bss_probabilities(
-        cluster_mag, cluster_colors, turn_off_points, len(synthcls)
-    )
-
-    binar_probs = (1 - bss_probs) * binar_probs
-    single_probs = 1 - binar_probs - bss_probs
+    # Classify each star in each synthetic cluster: a BSS if it is in the BSS
+    # region of that synthetic cluster, otherwise a binary system if its closest
+    # synthetic star is a binary system, otherwise a single system. The synthetic
+    # clusters contain no BSSs, so the match of a star in the BSS region says
+    # nothing about its nature. Shapes: (N_models, N_stars)
+    in_bss = bss_regions(cluster_mag, cluster_colors, turn_off_points)
+    is_binar = np.isfinite(m2_obs) & ~in_bss
+    # The probabilities are the fractions of the synthetic clusters in which the
+    # star is assigned to each class, so they add up to 1
+    bss_probs = in_bss.mean(axis=0)
+    binar_probs = is_binar.mean(axis=0)
+    single_probs = 1.0 - binar_probs - bss_probs
 
     N_cluster = len(cluster_mag)
     bss_mass_median, bss_mass_stddev = (
@@ -208,7 +211,7 @@ def per_star_properties(
     for value in data.values():
         value[nan_msk] = np.nan
 
-    return data, m2_obs, ~nan_msk
+    return data, is_binar, ~nan_msk
 
 
 def stellar_masses(
@@ -319,25 +322,6 @@ def stellar_masses(
     return m1_med, m1_std, m2_med, m2_std, ~valid_msk, m2_obs
 
 
-def binary_probabilities(m2_obs: np.ndarray) -> np.ndarray:
-    """Binary probability per observed star
-
-    Count how many times the secondary mass of an observed star was assigned a
-    value 'not np.nan', i.e.: was identified as a binary system. Dividing this
-    value by the number of masses assigned, results in the per observed
-    star probability of being a binary system.
-
-    :param m2_obs: Secondary masses assigned to observed stars across sampled models.
-    :type m2_obs: np.ndarray
-
-    :return: Array with the binary probability for each observed star
-    :rtype: np.ndarray
-    """
-    binar_prob = np.isfinite(m2_obs).sum(axis=0) / m2_obs.shape[0]
-
-    return binar_prob
-
-
 def poisson_binomial_percentiles(
     probs: np.ndarray, percentiles: tuple = (50, 16, 84)
 ) -> np.ndarray:
@@ -369,20 +353,18 @@ def poisson_binomial_percentiles(
     return np.minimum(idx, probs.size).astype(float)
 
 
-def bss_probabilities(
+def bss_regions(
     cluster_mag: np.ndarray,
     cluster_colors: list[np.ndarray | None],
     turn_off_points: dict,
-    N_sampled_synthcls: int,
     col_offset: float = -0.05,
     percentile: float = 5,
     dmag_init: float = 0.25,
     dmag_step: float = 0.05,
     min_stars: int = 5,
 ) -> np.ndarray:
-    """Estimate the probability of each observed star being a blue straggler star
-    (BSS) based on the turn-off point of the isochrones generated from the sampled
-    models.
+    """Identify the observed stars located in the blue straggler star (BSS) region
+    of each sampled model, defined by its turn-off point.
 
     For each turn-off point ``(to_col, to_mag)``, the BSS region contains the stars
     bluer than ``to_col + col_offset`` and brighter than ``to_mag``. The color shift
@@ -399,8 +381,6 @@ def bss_probabilities(
     :param turn_off_points: Turn-off points of the sampled models, see
         :py:func:`turn_off_points` and :py:func:`turn_off_points_from_user`
     :type turn_off_points: dict
-    :param N_sampled_synthcls: Number of sampled synthetic clusters.
-    :type N_sampled_synthcls: int
     :param col_offset: Offset applied to the turn-off color to detach the BSS region
         from the isochrone
     :type col_offset: float
@@ -415,7 +395,9 @@ def bss_probabilities(
     :param min_stars: Minimum number of stars required in the magnitude interval.
     :type min_stars: int
 
-    :return: Array with the BSS probability for each observed star
+    :return: Boolean array with shape ``(N_models, N_stars)``, ``True`` for the stars
+        in the BSS region of each model. Models with no turn-off point have no BSS
+        region
     :rtype: np.ndarray
     """
     to_col = np.array(turn_off_points["to_col"])
@@ -423,16 +405,16 @@ def bss_probabilities(
     manual = turn_off_points.get("manual", False)
     cl_color = cluster_colors[turn_off_points["color_idx"]]
 
-    bss_probs = np.zeros_like(cluster_mag)
+    in_bss = np.zeros((len(to_col), len(cluster_mag)), dtype=bool)
 
     # The magnitude range below can not contain more stars than those with a valid
     # magnitude. Cap the required number to avoid an infinite loop
     min_stars = min(min_stars, int(np.isfinite(cluster_mag).sum()))
     if min_stars == 0:
         # No stars with valid magnitudes, no BSS can be identified
-        return bss_probs
+        return in_bss
 
-    for to_c, to_m in zip(to_col, to_mag):
+    for k, (to_c, to_m) in enumerate(zip(to_col, to_mag)):
         # No turn-off point for this model (see turn_off_points()): no BSS region.
         # A nan magnitude would also keep the loop below from ever finding stars
         if not (np.isfinite(to_c) and np.isfinite(to_m)):
@@ -457,17 +439,10 @@ def bss_probabilities(
             to_col_cl = np.nanpercentile(cl_color[mag_range], percentile)
             col_lim = min(to_col_cl, to_c + col_offset)
 
-        # Assign BSS probabilities
-        msk = (cl_color < col_lim) & (cluster_mag < to_m)
-        bss_probs[msk] += 1
+        # Stars in the BSS region (False for nan photometry)
+        in_bss[k] = (cl_color < col_lim) & (cluster_mag < to_m)
 
-    # Normalize probability
-    bss_probs /= N_sampled_synthcls
-
-    # No nan probabilities
-    bss_probs[np.isnan(bss_probs)] = 0.0
-
-    return bss_probs
+    return in_bss
 
 
 def bss_masses(
