@@ -116,7 +116,7 @@ def per_star_properties(
     ext_law: str,
     ext_coefs: np.ndarray,
     rng: np.random.Generator,
-) -> tuple[dict, np.ndarray, np.ndarray]:
+) -> tuple[dict, np.ndarray, np.ndarray, np.ndarray]:
     """Per-star masses and probabilities of the observed stars, used by
     :py:meth:`asteca.Synthetic.cluster_properties`
 
@@ -147,11 +147,12 @@ def per_star_properties(
     :param rng: Random number generator
     :type rng: np.random.Generator
 
-    :return: Dictionary of per-star arrays, the mask of the observed stars
-        classified as binary systems by each synthetic cluster (matched to a binary
-        system and outside of its BSS region), with shape ``(N_models, N_stars)``,
-        and the mask of the stars with valid photometry
-    :rtype: tuple[dict, np.ndarray, np.ndarray]
+    :return: Dictionary of per-star arrays, the masks of the observed stars
+        classified as binary systems (matched to a binary system and outside of its
+        BSS region) and as BSSs (in its BSS region) by each synthetic cluster, both
+        with shape ``(N_models, N_stars)``, and the mask of the stars with valid
+        photometry
+    :rtype: tuple[dict, np.ndarray, np.ndarray, np.ndarray]
     """
     # Stellar masses
     m1_med, m1_std, m2_med, m2_std, nan_msk, m2_obs = stellar_masses(
@@ -211,7 +212,7 @@ def per_star_properties(
     for value in data.values():
         value[nan_msk] = np.nan
 
-    return data, is_binar, ~nan_msk
+    return data, is_binar, in_bss, ~nan_msk
 
 
 def stellar_masses(
@@ -320,37 +321,6 @@ def stellar_masses(
 
     # m2_obs is used to compute the binary probability per observed star
     return m1_med, m1_std, m2_med, m2_std, ~valid_msk, m2_obs
-
-
-def poisson_binomial_percentiles(
-    probs: np.ndarray, percentiles: tuple = (50, 16, 84)
-) -> np.ndarray:
-    """Percentiles of the number of successes in independent trials with different
-    probabilities (Poisson-binomial distribution).
-
-    The probability mass function is computed exactly by adding one trial at a
-    time, ``O(N**2)`` operations for ``N`` trials. Each percentile is the smallest
-    number of successes whose cumulative probability reaches it.
-
-    :param probs: Probability of success of each trial, in ``[0, 1]``
-    :type probs: np.ndarray
-    :param percentiles: Percentiles to return, in ``[0, 100]``
-    :type percentiles: tuple
-
-    :return: Number of successes for each percentile
-    :rtype: np.ndarray
-    """
-    pmf = np.zeros(probs.size + 1)
-    pmf[0] = 1.0
-    for i, p in enumerate(probs):
-        # The right-hand side is evaluated (with the previous values) before the
-        # assignment
-        pmf[1 : i + 2] = pmf[1 : i + 2] * (1.0 - p) + pmf[: i + 1] * p
-        pmf[0] *= 1.0 - p
-    cdf = np.cumsum(pmf)
-    idx = np.searchsorted(cdf, np.asarray(percentiles) / 100.0)
-    # Guard against a total probability slightly below 1 from rounding
-    return np.minimum(idx, probs.size).astype(float)
 
 
 def bss_regions(

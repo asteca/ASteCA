@@ -170,6 +170,74 @@ def plot_geometry():
     fig.savefig(f"{OUT}/dr_models_geometry.webp", dpi=200, bbox_inches="tight")
 
 
+def plot_chord():
+    """Side view of the 'internal' model: the chord of a line of sight at a projected
+    distance rho from the centre, and a star at depth ell along it"""
+    rho = 0.6
+    h = np.sqrt(1 - rho**2)
+    ell = 0.5
+    x_star = -h + ell
+    c_dust, c_line = "#8a6a3b", "0.3"
+
+    fig, ax = plt.subplots(figsize=(8, 4.4))
+    ax.set_aspect("equal")
+    ax.axis("off")
+    ax.set_xlim(-2.1, 2.9)
+    ax.set_ylim(-1.5, 1.2)
+
+    ax.add_patch(Circle((0, 0), 1, fc="#c9a26b", ec=c_dust, alpha=0.45))
+    ax.text(0, 1.06, "dust-filled cluster, radius $R$", ha="center", fontsize=11)
+
+    # Lines of sight, with arrows towards the observer (left)
+    for y, x_in, x_out in ((0, -1, 1), (-rho, -h, h)):
+        ax.annotate(
+            "",
+            xy=(-1.95, y),
+            xytext=(x_in, y),
+            arrowprops={"arrowstyle": "->", "lw": 1.2, "color": c_line},
+        )
+        ax.plot([x_out, 1.2], [y, y], c=c_line, lw=1.2)
+    ax.text(-1.95, -0.3, "to observer", fontsize=10, color=c_line, va="center")
+    # Central chord (dashed) and chord at rho
+    ax.plot([-1, 1], [0, 0], ls="--", c=c_dust, lw=1.3)
+    ax.plot([-h, h], [-rho, -rho], c=c_dust, lw=2.5)
+
+    # Right triangle (rho, h, R)
+    ax.plot([0, 0], [0, -rho], ls=":", c="k", lw=1.2)
+    ax.plot([0, h], [0, -rho], ls=":", c="k", lw=1.2)
+    ax.scatter([0], [0], s=12, c="k", zorder=5)
+    ax.text(-0.05, -rho / 2, r"$\rho$", ha="right", va="center", fontsize=13)
+    ax.text(h / 2 + 0.06, -rho / 2 + 0.06, r"$R$", ha="left", va="bottom", fontsize=13)
+    ax.text(h / 2, -rho - 0.07, r"$h$", ha="center", va="top", fontsize=13)
+
+    # Star at depth ell behind the front surface
+    ax.plot([-h, x_star], [-rho, -rho], c=C_INT, lw=4, zorder=4)
+    ax.scatter([x_star], [-rho], s=60, c=C_INT, ec="k", zorder=5)
+    ax.text((x_star - h) / 2, -rho + 0.06, r"$\ell$", ha="center", va="bottom",
+            fontsize=13)
+    ax.annotate(
+        r"star at depth $\ell$: $f = \ell\,/\,2R$ (requires $\ell \leq 2h$)",
+        xy=(x_star, -rho - 0.05),
+        xytext=(x_star, -1.3),
+        ha="center",
+        va="center",
+        fontsize=11,
+        arrowprops={"arrowstyle": "-", "lw": 0.8, "color": c_line},
+    )
+
+    # Labels of the two lines of sight
+    ax.text(1.3, 0, "central line of sight\nchord $= 2R$", va="center", fontsize=11)
+    ax.text(
+        1.3,
+        -rho,
+        "line of sight at $\\rho$\nchord $= 2h = 2\\sqrt{R^2 - \\rho^2}$",
+        va="center",
+        fontsize=11,
+    )
+
+    fig.savefig(f"{OUT}/dr_internal_chord.webp", dpi=200, bbox_inches="tight")
+
+
 def plot_distr():
     m_int, s_int, m_fg, s_fg = f_moments()
     f = np.linspace(-0.02, 1.02, 600)
@@ -289,7 +357,13 @@ def plot_cmd():
 if __name__ == "__main__":
     # Same style as the plots in the tutorials
     plt.style.use("../asteca.mplstyle")
-    todo = sys.argv[1:] or ["geometry", "distr", "cmd"]
+    todo = sys.argv[1:] or ["geometry", "chord", "distr", "cmd"]
+    funcs = {
+        "geometry": plot_geometry,
+        "chord": plot_chord,
+        "distr": plot_distr,
+        "cmd": plot_cmd,
+    }
     for name in todo:
-        {"geometry": plot_geometry, "distr": plot_distr, "cmd": plot_cmd}[name]()
+        funcs[name]()
         print(name, "done")

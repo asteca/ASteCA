@@ -662,23 +662,23 @@ class Synthetic:
 
         Cluster properties (``cluster`` key of the returned dictionary):
 
-        - ``binar_fr``: total binary fraction. The number of binary systems among the
-          observed stars follows a Poisson-binomial distribution given by their
-          ``binar_prob`` values, which is computed exactly
-        - ``binar_fr_models``: total binary fraction of each sampled synthetic
-          cluster, i.e.: the fraction of the observed stars it classifies as binary
-          systems (matched to a binary system and outside of its BSS region). Unlike
-          ``binar_fr``, its spread
-          includes the uncertainty in the fundamental parameters
-        - ``N_bss``: number of blue stragglers, from the Poisson-binomial distribution
-          given by the ``bss_prob`` values
+        - ``binar_fr``: total binary fraction: the fraction of the observed stars
+          classified as binary systems by each sampled synthetic cluster (matched to
+          a binary system and outside of its BSS region). Its spread includes the
+          uncertainty in the fundamental parameters. It mostly reflects the binary
+          fraction of the models, set by ``alpha, beta``: it is a measurement only
+          if these parameters were fitted (see :ref:`cluster_bfr_bss`)
+        - ``N_bss``: number of blue stragglers: the number of observed stars in the
+          BSS region of each sampled synthetic cluster. Its spread includes the
+          uncertainty in the fundamental parameters, which move the BSS region
         - ``M_init, M_actual, M_obs, M_phot, M_evol, M_dyn``: initial, actual,
           observed, photometric, evolutionary and dynamical masses, where
           ``M_actual = M_obs + M_phot`` and ``M_init = M_actual + M_evol + M_dyn``
 
-        Each cluster property is given as its ``(median, 16th, 84th)`` percentiles.
-        With ``return_arrays=True`` the per-model values of ``binar_fr_models`` and of
-        the masses are returned instead.
+        Each cluster property is given as its ``(median, 16th, 84th)`` percentiles
+        across the sampled synthetic clusters (integers for ``N_bss``: the closest
+        values of the models). With ``return_arrays=True`` the per-model values are
+        returned instead.
 
         The BSS region of each sampled synthetic cluster contains the stars brighter
         than its turn-off point and bluer than its turn-off color shifted by ``-0.05``
@@ -753,8 +753,8 @@ class Synthetic:
             ``epsilon=0.08`` (eccentricity of the orbit, from `Angelo et al. (2023)
             <https://doi.org/10.1093/mnras/stad1038>`__)
         :type disruption: dict[str, float] | None
-        :param return_arrays: If ``True``, return the per-model values of
-            ``binar_fr_models`` and of the masses instead of their percentiles
+        :param return_arrays: If ``True``, return the per-model values of the
+            cluster properties instead of their percentiles
         :type return_arrays: bool
 
         :raises ValueError:
@@ -773,8 +773,8 @@ class Synthetic:
             ``star_id`` if the :py:class:`Cluster` object contains it, ``mass_single,
             mass_single_std, mass_binar, mass_binar_std, mass_bss, mass_bss_std,
             single_prob, binar_prob, bss_prob``) and ``cluster`` (dictionary with the
-            keys ``binar_fr, binar_fr_models, N_bss, M_init, M_actual, M_obs, M_phot,
-            M_evol, M_dyn``)
+            keys ``binar_fr, N_bss, M_init, M_actual, M_obs, M_phot, M_evol,
+            M_dyn``)
         :rtype: dict
         """
         obs = self._require_calibrated()
@@ -891,7 +891,7 @@ class Synthetic:
             "limits": self._engine.sampling_ranges,
         }
 
-        stars, is_binar, valid = sst.per_star_properties(
+        stars, is_binar, in_bss, valid = sst.per_star_properties(
             obs.mag,
             obs.e_mag,
             obs.colors,
@@ -917,15 +917,16 @@ class Synthetic:
                 + "probabilities"
             )
 
-        # Binary fraction and number of BSSs, from the stars with valid photometry
+        # Binary fraction and number of BSSs of each sampled model, from the stars
+        # with valid photometry: the fraction of the observed stars classified as
+        # binary systems by it (matched to a binary system and outside of its BSS
+        # region), and the number of observed stars in its BSS region, as the
+        # 'binar_prob' and 'bss_prob' values. Computed per model, so that their
+        # spread includes the uncertainty in the fundamental parameters, which all
+        # the stars of a model share
         N_valid = int(valid.sum())
-        binar_p, bss_p = stars["binar_prob"][valid], stars["bss_prob"][valid]
-        binar_fr = sst.poisson_binomial_percentiles(binar_p) / N_valid
-        N_bss = sst.poisson_binomial_percentiles(bss_p)
-        # Binary fraction of each sampled model: the fraction of the observed stars
-        # classified as binary systems by it (matched to a binary system and outside
-        # of its BSS region), as the 'binar_prob' values
-        binar_fr_models = is_binar[:, valid].sum(axis=1) / N_valid
+        binar_fr = is_binar[:, valid].sum(axis=1) / N_valid
+        N_bss = in_bss[:, valid].sum(axis=1)
 
         # Use the position of the observed cluster if no ambient density or
         # coordinates are given
@@ -962,17 +963,18 @@ class Synthetic:
             disrup,
         )
 
-        per_model = {"binar_fr_models": binar_fr_models, **masses}
+        cluster = {"binar_fr": binar_fr, "N_bss": N_bss, **masses}
         if not return_arrays:
-            per_model = {
-                k: tuple(float(_) for _ in np.percentile(v, (50, 16, 84)))
-                for k, v in per_model.items()
+            # The percentiles of the number of BSSs are integers (the closest values
+            # of the models)
+            cluster = {
+                k: tuple(
+                    int(_) for _ in np.percentile(v, (50, 16, 84), method="nearest")
+                )
+                if k == "N_bss"
+                else tuple(float(_) for _ in np.percentile(v, (50, 16, 84)))
+                for k, v in cluster.items()
             }
-        cluster = {
-            "binar_fr": tuple(float(_) for _ in binar_fr),
-            "N_bss": tuple(int(_) for _ in N_bss),
-            **per_model,
-        }
 
         self._print("\nCluster properties estimated", 1)
 

@@ -11,6 +11,20 @@ a:hover {
     margin-top: 0px !important;
     margin-bottom: 0px !important;
 }
+/* Collapsible derivations ('<details class="derivation">' in the .rst files) */
+details.derivation {
+    background-color: #f7f7f7;
+    border-radius: 6px;
+    padding: 0.6em 1em;
+    margin-bottom: 1em;
+}
+details.derivation summary {
+    cursor: pointer;
+}
+html[data-theme="dark"] details.derivation {
+    background-color: #262a2f;
+}
+
 /* Keep zoomed images (medium-zoom) above the theme's sticky header */
 .medium-zoom-overlay,
 .medium-zoom-image--opened {

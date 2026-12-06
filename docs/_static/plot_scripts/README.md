@@ -10,6 +10,7 @@ and isochrones in `docs/_static/`, use the same style as the tutorials
 | `asteca_icon.webp`, `favicon.ico`                              | `asteca_icon.py` (uses `asteca_icon.dat`) |
 | `binar_distr.webp`                                             | `binar_distr.py` |
 | `bss_region.webp`                                              | `bss_region.py`  |
+| `cmd_overlap.webp`                                             | `cmd_overlap.py` (uses `../cluster.csv`) |
 | `dr_models_geometry.webp`, `dr_models_distr.webp`, `dr_models_cmd.webp` | `dr_models.py` |
 | `ext_law.webp`                                                 | `ext_law.py`     |
 | `IMFs.webp`                                                    | `IMFs.py`        |

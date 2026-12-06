@@ -551,6 +551,37 @@ so that ``0`` is again (nearly) the best value. For synthetic clusters that over
 observed one this is simply :math:`(\log(p) - \log(p)_{max})/T`.
 
 
+
+.. _own_lkl_sampler:
+
+Using your own likelihood and sampler
+=====================================
+
+The :py:class:`asteca.Sampler` class uses a fixed likelihood (see :ref:`plr`). To use
+a different likelihood or distance, or a sampler of your own choosing (see this list
+of Python-based `MCMC and ABC packages`_), generate the synthetic clusters with
+:py:meth:`asteca.Synthetic.generate` (with ``batch=True`` for samplers that evaluate
+many models at once) and compare them with the observed
+cluster in any way you see fit. For example:
+
+.. code-block:: python
+
+    synthcl.calibrate(my_cluster)
+    names = ["loga", "dm", "Av"]
+
+    def my_log_likelihood(x):
+        # 'x' is an array of shape (N_models, N_params)
+        synth_list = synthcl.generate(dict(zip(names, x.T)), batch=True)
+        return np.array([my_lkl(my_cluster, synth) for synth in synth_list])
+
+where ``my_lkl()`` is the user's function comparing the observed cluster with a
+synthetic cluster, whose first rows are ``[mag, color, (color2)]`` (see
+:ref:`ref_generating`). See the :ref:`paramfit_ntbk` notebook for a complete example
+using a simple user-defined distance and the `pyABC`_ package, and the
+:ref:`paramfit_emcee_ntbk` notebook for a user-defined likelihood and the `emcee`_
+package.
+
+
 .. _pocoMC: https://pocomc.readthedocs.io/
 .. _scipy.stats: https://docs.scipy.org/doc/scipy/reference/stats.html
 .. _Karamanis et al. 2022a: https://ui.adsabs.harvard.edu/abs/2022MNRAS.516.1644K
@@ -558,3 +589,6 @@ observed one this is simply :math:`(\log(p) - \log(p)_{max})/T`.
 .. _Karamanis & Seljak 2025: https://arxiv.org/abs/2407.20722
 .. _Tremmel et al (2013): https://ui.adsabs.harvard.edu/abs/2013ApJ...766...19T/abstract
 .. _scipy.special.gammaln: https://docs.scipy.org/doc/scipy/reference/generated/scipy.special.gammaln.html
+.. _MCMC and ABC packages: https://gabriel-p.github.io/pythonMCMC/
+.. _pyABC: https://pyabc.readthedocs.io/
+.. _emcee: https://emcee.readthedocs.io/

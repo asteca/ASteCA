@@ -7,7 +7,7 @@ The :py:class:`asteca.Synthetic` class allows generating synthetic clusters from
 
 1. A :py:class:`asteca.Isochrones` object
 2. A dictionary of fundamental parameters
-3. A :py:class:`asteca.Cluster` object (optional, used for calibration)
+3. A :py:class:`asteca.Cluster` object (optional)
 
 The handling of a :py:class:`asteca.Synthetic` object is explained in detail in the sub-sections
 that follow.
@@ -262,6 +262,83 @@ the sphere this gives
 which is sampled exactly from a uniform random number :math:`u \sim \mathcal{U}(0, 1)`
 as :math:`f = 2 \sin\left(\arcsin(u) / 3\right)`.
 
+.. raw:: html
+
+   <details class="derivation">
+   <summary><i>Derivation of p(f) and of the sampling formula</i></summary>
+
+Seen side-on, a line of sight at a projected distance :math:`\rho` from the centre of
+the cluster crosses the sphere along a *chord*, the segment of the line that lies inside
+the sphere. From the right triangle formed by :math:`\rho`, half the chord :math:`h`
+and the radius :math:`R`, the length of the chord is
+
+.. math::
+
+   2h = 2\sqrt{R^2 - \rho^2}
+
+which goes from :math:`2R` (the full diameter) through the centre (:math:`\rho = 0`)
+to zero at the edge of the cluster (:math:`\rho = R`).
+
+.. figure:: ../_static/dr_internal_chord.webp
+    :align: center
+
+A star at a depth :math:`\ell` behind the front surface of the cluster, measured along
+its line of sight, can only lie on a line of sight whose chord is at least :math:`\ell`
+long:
+
+.. math::
+
+   2\sqrt{R^2 - \rho^2} \ge \ell
+   \quad \Longleftrightarrow \quad
+   \rho^2 \le R^2 - \ell^2/4
+
+Seen face-on, these lines of sight fill a disk centred on the cluster, of radius
+:math:`\sqrt{R^2 - \ell^2/4}` and area :math:`\pi(R^2 - \ell^2/4)`. The disk covers the
+whole cluster at :math:`\ell = 0`, and shrinks to its central line of sight at
+:math:`\ell = 2R`. The stars are distributed uniformly in the volume, so along each
+line of sight they are distributed uniformly in depth. The layer of the cluster between
+the depths :math:`\ell` and :math:`\ell + d\ell` has then a volume
+:math:`\pi(R^2 - \ell^2/4)\,d\ell`, and a number of stars proportional to it. With
+:math:`\ell = 2Rf` this gives :math:`p(f) \propto 1 - f^2`, and normalizing
+(:math:`\int_0^1 (1 - f^2)\,df = 2/3`):
+
+.. math::
+
+   p(f) = \frac{3}{2}\left(1 - f^2\right)
+
+The most probable value is :math:`f = 0`: the stars just behind the front surface,
+present on every line of sight and reddened only by the foreground screen, set a sharp
+blue edge at :math:`A_V`. The probability drops to zero at :math:`f = 1`, which is only
+reached at the back of the cluster on its central line of sight, so very few stars are
+close to the maximum absorption :math:`A_V + DR`. The mean of the distribution is
+:math:`\bar{f} = 3/8` (see :ref:`mean_extinction`) and its standard deviation
+:math:`\sqrt{19/320} \approx 0.24`.
+
+To sample :math:`f` (inverse transform sampling), its cumulative distribution
+
+.. math::
+
+   F(f) = \int_0^f \frac{3}{2}\left(1 - t^2\right) dt = \frac{3f - f^3}{2}
+
+is set equal to a uniform random number :math:`u`, which gives the cubic equation
+:math:`f^3 - 3f + 2u = 0`. The substitution :math:`f = 2\sin\theta` together with the
+identity :math:`\sin 3\theta = 3\sin\theta - 4\sin^3\theta` turns it into
+:math:`\sin 3\theta = u`, so that
+
+.. math::
+
+   f = 2 \sin\left(\arcsin(u) / 3\right)
+
+For :math:`u \in [0, 1]` this gives :math:`\theta \in [0, \pi/6]` and
+:math:`f \in [0, 1]` (the other two roots of the cubic fall outside of this range). The
+sampling is exact, with no rejection step or tabulated values, and requires a single
+uniform random number per star.
+
+.. raw:: html
+
+   </details>
+   <br>
+
 ``foreground``: the cluster contains no dust, and each star takes the absorption of a
 patchy foreground screen along its own line of sight (stars close together on the sky
 get the same absorption, whatever their depth). The absorption of the screen follows a
@@ -352,9 +429,9 @@ approximation to the distribution of photometric uncertainties is required.
 This process is optional. The user can generate synthetic clusters
 via the :py:meth:`asteca.Synthetic.generate` method (see :ref:`ref_generating`)
 without calibrating the :obj:`synthcl` object. In this case, the synthetic
-clusters will be generated with a given number of stars (default value is
-100 but the user can select any other value), the maximum photometric magnitude
-allowed by the loaded isochrones, and no photometric uncertainties added.
+clusters will be generated with a given number of stars (which the user can select),
+the maximum photometric magnitude allowed by the loaded isochrones, and no photometric
+uncertainties added.
 
 The following section explains how the synthetic clusters are generated, with or
 without calibration.
@@ -372,19 +449,16 @@ fundamental parameters to the :py:meth:`asteca.Synthetic.generate` method.
 **ASteCA** currently requires eight parameters, related to the following intrinsic and
 extrinsic cluster characteristics:
 
-- *Extrinsic*: distance modulus (``dm``) and extinction related parameters
+- :ref:`intrinsic_parameters`: metallicity (``met``), age (``loga``), and binarity
+  (``alpha, beta``)
+- :ref:`extrinsic_parameters`: distance modulus (``dm``) and extinction related parameters
   (extinction ``Av``, differential reddening ``DR``, ratio of total to selective
   extinction ``Rv``)
-- *Intrinsic*: metallicity (``met``), age (``loga``), and binarity (``alpha, beta``)
 
 These eight parameters are described in more depth in the following sub-sections.
-Values outside of their valid ranges raise a ``ValueError``: ``met`` and ``loga``
-outside of the ranges of the loaded isochrones, negative values of
-``alpha, beta, Av, DR, dm``, and ``Rv<=0``. The priors used to fit the parameters
-should hence be restricted to these ranges.
 **ASteCA** also allows estimating a cluster's total mass as well as the member stars'
 masses and binary and blue straggler probabilities. This process is optional and
-requires fitted fundamental parameters and their STDDEVS; see
+requires both fundamental parameters and their STDDEVS; see
 :ref:`post_process_parameters` for more details.
 
 An example of the dictionary of parameters used for the generation of a synthetic
@@ -409,8 +483,7 @@ cluster is shown below, fed to a previously defined :obj:`synthcl` object:
 which produces a synthetic CMD similar to the one shown below. Since the 
 :obj:`synthcl` object was not calibrated against an observed cluster, no photometric
 uncertainties have been added, and the maximum observed magnitude is the maximum allowed
-by the loaded isochrones (the dispersion for the binary systems shown as orange points is
-expected):
+by the loaded isochrones:
 
 .. figure:: ../_static/synthplot.webp
     :scale: 35%
@@ -430,44 +503,7 @@ on how to generate and process synthetic clusters with **ASteCA**.
     and the method will still generate a synthetic cluster. This also allows the
     user to pass a ``params`` dictionary with only a few parameters
     (e.g.: ``params={"met": 0.02, "dm": 12.7}``), and the remaining parameters will
-    inherit the default values. More details in :ref:`synth_ntbk`. If the isochrones
-    were loaded with metallicities as ``[Fe/H]`` (``z_to_FeH`` argument of
-    :py:class:`asteca.Isochrones`), the default metallicity is the solar value
-    ``met=0.0`` instead of ``0.0152``.
-
-
-
-
-Extrinsic parameters
-====================
-
-The four extrinsic parameters are related to two external processes affecting stellar
-clusters: their distance and the extinction associated with their line of sight. The
-distance is quantified through the distance modulus (``dm``), defined as the difference
-between the apparent and absolute magnitudes, which determines the shift applied to the
-cluster photometry to place the cluster at its proper distance from us.
-
-The three remaining parameters are linked to the extinction process: the extinction
-``Av``, the ratio of total to selective extinction ``Rv``, and the differential
-reddening ``DR``. If ``DR=0``, ``Av`` is the total extinction of all the cluster stars;
-if ``DR>0``, it is the minimum extinction, and each star has an extinction between
-``Av`` and ``Av+DR`` (see :ref:`dr_models`). The first two are related through the
-equation:
-
-.. math::
-
-    A_V = R_V \times E_{B-V}
-
-The ``Rv`` parameter is only used by the ``CCMO`` extinction law; it has no effect when
-the ``GAIADR3`` law is selected (see :ref:`extinction_law`).
-
-Finally, the differential reddening parameter ``DR`` adds random scatter to the
-absorption of the cluster stars. Each star receives an absorption between ``Av`` (the
-minimum) and ``Av + DR`` (the maximum), distributed according to the model selected
-with the ``DR_distribution`` argument (or attribute) of the
-:py:class:`asteca.Synthetic` object: ``foreground`` (the default) or ``internal``. See
-:ref:`dr_models` for details.
-
+    inherit the default values. More details in :ref:`synth_ntbk`.
 
 
 
@@ -476,24 +512,25 @@ with the ``DR_distribution`` argument (or attribute) of the
 Intrinsic parameters
 ====================
 
-The four intrinsic parameters used to generate a stellar cluster are: metallicity, age,
-and total fraction of binary systems (controlled by two parameters).
+The intrinsic parameters required to generate a synthetic stellar cluster are:
+metallicity (``met``), age (``loga``), and total fraction of binary systems (controlled
+by two parameters: ``alpha, beta``).
 
-The metallicity, ``met``, can be modeled either as ``z`` or (logarithmic) ``FeH`` as
-explained in the section :ref:`isochrones_module`. The age parameter, ``loga``, is
+The metallicity can be modeled either as ``z`` or (logarithmic) ``FeH`` as
+explained in the section :ref:`isochrones_module`. The age is always
 modeled as the logarithmic age. The valid ranges for the metallicity and the logarithmic
 age are inherited from the theoretical isochrone(s) loaded in the
 :py:class:`asteca.Isochrones` object.
 
-The fraction of binary systems in a synthetic cluster is determined by the
-``alpha, beta`` parameters through the equation:
+The fraction of binary systems in a synthetic cluster is determined by **ASteCA**
+through  the ``alpha, beta`` parameters in the equation:
 
 .. math::
 
     P_b(m_1) = \alpha + \beta \times \frac{m_1}{(1.4+m_1)}
 
 where :math:`P_b(m_1)` is the probability that a star of (primary) mass :math:`m_1` is
-part of a binary system. This equation comes from a fit to the multiplicity fraction
+part of a binary system. This equation comes from fitting the multiplicity fraction
 presented in `Offner et al. (2023)`_ (see their Fig. 1 and Table 1). The multiplicity
 fraction values in this work are primary mass dependent, meaning that larger masses
 have much larger probabilities of being part of a binary (or higher order) system than
@@ -517,6 +554,35 @@ approximately 50% of binary systems, distributed uniformly across masses
 
 
 
+.. _extrinsic_parameters:
+
+Extrinsic parameters
+====================
+
+The four extrinsic parameters are related to two external processes affecting stellar
+clusters: their distance and the extinction associated with their line of sight. The
+distance is quantified through the distance modulus (``dm``). The three remaining
+parameters are linked to the extinction process: the extinction ``Av``, the ratio of
+total to selective extinction ``Rv``, and the differential reddening ``DR``. If
+``DR=0``, ``Av`` is the total extinction of all the cluster stars; if ``DR>0``, it is
+the minimum extinction, and each star has an extinction between ``Av`` and ``Av+DR`` 
+(see :ref:`dr_models`). The first two are related through the equation:
+
+.. math::
+
+    A_V = R_V \times E_{B-V}
+
+The ``Rv`` parameter is only used by the ``CCMO`` extinction law; it has no effect when
+the ``GAIADR3`` law is selected (see :ref:`extinction_law`).
+
+Finally, the differential reddening parameter ``DR`` adds random scatter to the
+absorption of the cluster stars. Each star receives an absorption between ``Av`` (the
+minimum) and ``Av + DR`` (the maximum), distributed according to the model selected
+with the ``DR_distribution`` argument of the :py:class:`asteca.Synthetic` object 
+(:ref:`dr_models` for details).
+
+
+
 .. _ref_generating_batch:
 
 Generating in batches
@@ -524,8 +590,7 @@ Generating in batches
 
 Many synthetic clusters can be generated at once with the
 :py:meth:`asteca.Synthetic.generate` method and the ``batch=True`` argument. It returns
-a list with one synthetic cluster per set of parameters, each one identical to the
-array returned with ``batch=False`` (the default) for those parameters.
+a list with one synthetic cluster per set of parameters.
 
 The parameters are passed as a dictionary with an array of values for each parameter,
 all with the same length (the number of models). A single value is shared by all the
@@ -537,10 +602,6 @@ generate three synthetic clusters that only differ in their distance modulus:
 
     params = {"met": 0.0152, "loga": 8.0, "Av": 0.1, "dm": [7.5, 8.0, 8.5]}
     synth_list = synthcl.generate(params, N_stars=2000, batch=True)
-
-For an array ``x`` of shape ``(N_models, N_params)`` with the values of the
-parameters in the list ``names``, the dictionary is simply
-``params = dict(zip(names, x.T))``.
 
 With `numba`_ installed, the whole batch is generated in a single compiled call, which
 removes the Python overhead of generating each model separately (the gain is largest
@@ -556,7 +617,8 @@ thread.
 The :py:class:`asteca.Sampler` class goes one step further: it generates the synthetic
 clusters and evaluates their log-likelihoods in the same compiled call, optionally in
 parallel threads, without returning the synthetic clusters (see
-:ref:`sampler_module`).
+:ref:`sampler_module`). To fit the parameters with your own likelihood or sampler
+instead, using batches generated with this method, see :ref:`own_lkl_sampler`.
 
 .. _numba: https://numba.pydata.org/
 
@@ -574,186 +636,22 @@ fundamental parameters (the parameters not included take the default values of t
 
 .. code-block:: python
 
-    # Same number of stars as the synthetic cluster generated above (only used if
-    # synthcl was not calibrated, see below)
-    isoch_arr = synthcl.get_isochrone(params, N_stars=2000)
+    isoch_arr = synthcl.get_isochrone(params)
 
-    # Plot the isochrone over the synthetic cluster's CMD
-    plt.scatter(synth_clust[1], synth_clust[0], s=5)
-    plt.plot(isoch_arr[1], isoch_arr[0], c="k")
-    plt.gca().invert_yaxis()
+The ``isoch_arr`` array has shape ``(2, N)``. The first row is the magnitude and the
+second row the color; ``N`` is the number of isochrone points kept after the maximum
+magnitude cut. If the :obj:`synthcl` object was calibrated (see :ref:`ref_calibrating`),
+the isochrone inherits the maximum magnitude of the observed cluster.
 
-The returned array has shape ``(2, N)``, with ``N`` the number of isochrone points
-kept after the mass cut described below: the first row is the magnitude and the
-second row the color. The isochrone is interpolated in metallicity and age, shifted by
-the distance modulus ``dm``, and moved by the extinction ``Av`` (and ``Rv``) with no
-differential reddening (``DR`` is ignored, so the isochrone marks the least extincted
-edge of the cluster). It contains only single systems.
-
-The upper end of the isochrone is cut so that it matches the synthetic cluster
-generated with these parameters: the maximum mass is the one for which the brightest
-point of the isochrone is closest to the brightest synthetic star, searched among the
-95th to 100th percentiles (in steps of 0.5) of the masses of the synthetic stars. This
-removes the massive, short lived end of the track that is rarely populated when a
-finite number of stars is sampled from the IMF. If the :obj:`synthcl` object was calibrated (see
-:ref:`ref_calibrating`), the synthetic cluster used for this cut has the number of
-stars, the maximum magnitude, and the photometric uncertainties of the observed cluster;
-otherwise it has ``N_stars`` stars (``1000`` by default). The other arguments are:
+The isochrone is interpolated in metallicity and age, shifted by the distance modulus
+``dm``, and moved by the extinction ``Av``. The method has two other arguments:
 
 - ``color_idx``: ``0`` (default) returns the first color, ``1`` returns the second
   color (only if the :py:class:`asteca.Isochrones` object was defined with
   ``color2``)
 - ``full_track``: if ``True``, return the full isochrone with no maximum mass cut
 
-If the synthetic cluster for the given parameters is empty (e.g.: the whole isochrone is
-fainter than the maximum magnitude) the cut can not be applied, and the full isochrone
-is returned with a warning.
-
 See the :ref:`synth_ntbk` and :ref:`paramfit_gof_ntbk` notebooks for examples.
-
-
-
-.. _own_lkl_sampler:
-
-Using your own likelihood and sampler
-=====================================
-
-The :py:class:`asteca.Sampler` class uses a fixed likelihood (see :ref:`plr`). To use
-a different likelihood or distance, or a sampler of your own choosing (see this list
-of Python-based `MCMC and ABC packages`_), generate the synthetic clusters with
-:py:meth:`asteca.Synthetic.generate` (with ``batch=True`` for samplers that evaluate
-many models at once) and compare them with the observed
-cluster in any way you see fit. For example:
-
-.. code-block:: python
-
-    synthcl.calibrate(my_cluster)
-    names = ["loga", "dm", "Av"]
-
-    def my_log_likelihood(x):
-        # 'x' is an array of shape (N_models, N_params)
-        synth_list = synthcl.generate(dict(zip(names, x.T)), batch=True)
-        return np.array([my_lkl(my_cluster, synth) for synth in synth_list])
-
-where ``my_lkl()`` is the user's function comparing the observed cluster with a
-synthetic cluster, whose first rows are ``[mag, color, (color2)]`` (see
-:ref:`ref_generating`). See the :ref:`paramfit_ntbk` notebook for a complete example
-using a simple user-defined distance and the `pyABC`_ package, and the
-:ref:`paramfit_emcee_ntbk` notebook for a user-defined likelihood and the `emcee`_
-package.
-
-.. _MCMC and ABC packages: https://gabriel-p.github.io/pythonMCMC/
-.. _pyABC: https://pyabc.readthedocs.io/
-.. _emcee: https://emcee.readthedocs.io/
-
-
-
-.. _cmd_overlap:
-
-Goodness of fit
-===============
-
-A likelihood or distance, such as the one used by :py:class:`asteca.Sampler` (see
-:ref:`plr`), is useful to compare synthetic clusters for the *same* observed cluster,
-but its value can not be compared across clusters: even a perfect model gives :math:`d>0` because of the finite number of
-stars, and this "noise floor" depends on the number of stars and on the binning of the
-Hess diagram.
-
-To assess whether the synthetic cluster generated with a given set of parameters
-(e.g.: the best fit parameters) is a good representation of the observed cluster, the
-:py:meth:`asteca.Synthetic.cmd_overlap` method can be used:
-
-.. code-block:: python
-
-    D, D_std = synthcl.cmd_overlap(best_fit_params)
-
-The method generates the synthetic cluster internally, identical to
-``synthcl.generate(best_fit_params)``, and compares it with the observed cluster used to calibrate the
-:obj:`synthcl` object (see :ref:`ref_calibrating`). See the :ref:`paramfit_gof_ntbk`
-notebook for an example.
-
-The first value returned is:
-
-.. math::
-
-    D = 1 - \frac{2\,K_{os}}{K_{oo} + K_{ss}}
-
-where :math:`K_{os}` is the mean value of a Gaussian kernel over all the pairs of
-observed and synthetic stars, and :math:`K_{oo}` and :math:`K_{ss}` are the mean values
-over all the pairs of *distinct* observed stars and of distinct synthetic stars. The
-kernel for two stars separated by :math:`(\Delta G, \Delta C)` in magnitude and color
-is:
-
-.. math::
-
-    k = \exp\left[-\frac{1}{4}\left(\frac{\Delta G^2}{h_G^2} +
-    \frac{\Delta C^2}{h_C^2}\right)\right]
-
-with :math:`h_G=0.3` and :math:`h_C=0.075` mag by default. :math:`D` is the squared
-difference between the observed and synthetic densities in the CMD, both smoothed with
-a Gaussian of widths :math:`(h_G, h_C)`, normalized so that :math:`D=0` means the same
-distribution and :math:`D=1` means no overlap. In other words: for each star it
-compares the fraction of the synthetic cluster located around it (within the kernel
-widths) with the fraction of the observed cluster.
-
-Two properties make :math:`D` comparable across clusters with very different numbers
-of stars:
-
-- Stars are never compared with themselves (:math:`K_{oo}` and :math:`K_{ss}` exclude
-  the pairs of a star with itself). Hence a synthetic cluster drawn from the same
-  distribution as the observed one gives :math:`D=0` on average for any number of
-  stars. Individual values fluctuate around ``0`` (and can be negative) by an amount
-  that decreases with the number of stars
-- The kernel widths, i.e.: the scale at which the CMDs are compared, are fixed and do
-  not depend on the number of stars. Hence a given mismatch gives on average the same
-  :math:`D` for any number of stars
-
-In tests with simulated clusters a value of :math:`D\leq 0.25` was found to be
-a reasonable general threshold for a good fit; for clusters with many stars a
-stricter threshold can be used. A warning is shown when :math:`D>0.25` and
-:math:`D>3\,D_{std}` (see below), i.e.: when the value is also too large to be a
-chance fluctuation of a correct model. For clusters with few stars, where
-:math:`D_{std}` is large (e.g.: ~0.1 for 50 stars and ~0.2 for 30 stars), the warning
-thus requires values larger than ``0.25``.
-
-The second value returned, ``D_std``, is the approximate standard deviation of
-:math:`D` for a synthetic cluster drawn from the same distribution as the observed one
-(i.e.: a correct model). It decreases with the number of stars and gives the size of
-the fluctuations expected by chance alone.
-
-Both the observed cluster (stars with valid photometry) and the synthetic cluster must
-contain at least ``10`` stars, otherwise a ``ValueError`` is raised. This includes an
-empty synthetic cluster, e.g.: for parameters that place all the stars below the
-maximum observed magnitude.
-
-Notes:
-
-- Negative values are expected and are **not** clipped to ``0``. They only mean that,
-  by chance, the synthetic cluster matches the observed one slightly better than the
-  average correct model, i.e.: :math:`D<0` is a match within the noise. A value of
-  e.g. :math:`D=-0.03` with a standard deviation of ``0.05`` is fully consistent with
-  :math:`D=0`. Clipping would bias the average of :math:`D` upwards (more so for
-  small clusters), which is precisely what excluding the self-pairs avoids. Including
-  the self-pairs instead would make :math:`D\geq 0` always, but then even a correct
-  model would give larger values for smaller clusters, and :math:`D` could no longer
-  be compared across clusters
-- The same kernel widths must be used for all the clusters whose :math:`D` values are
-  compared
-- :math:`D` is dominated by the most populated regions of the CMD. Sparse field
-  contaminants have a very small effect on it, but differences in sparsely populated
-  regions (e.g.: a turn-off or a few giants) also contribute little
-- The cost of the sums over all the pairs of stars grows with the product of the
-  numbers of observed and synthetic stars. For large clusters (more than about
-  300,000 pairs, i.e. ~550 stars each) the stars are binned on a grid with a
-  spacing of 0.2 kernel widths (unless the grid would have more than 10^6 cells,
-  e.g. because of very distant outliers, in which case the exact sums are used) and the sums are obtained by convolving the binned
-  CMDs with the kernel, at a cost that does not depend on the number of stars (e.g.:
-  ~20 ms instead of ~600 ms for 4,000 stars). This is equivalent to using a very
-  slightly wider kernel, with the self-pairs removed exactly, so the properties
-  above are preserved. In tests with real clusters, ``D`` and ``D_std`` differed
-  from the exact values by less than 0.1 times ``D_std``
-
-
 
 
 
@@ -765,42 +663,39 @@ Post-process parameters
 **ASteCA** is able to estimate extra cluster and stellar parameters, assuming that
 proper fundamental parameters have been obtained for the observed cluster.
 All of them are obtained with the :py:meth:`asteca.Synthetic.cluster_properties`
-method, after calling :py:meth:`asteca.Synthetic.calibrate()`.
+method.
 
-The :py:meth:`asteca.Synthetic.calibrate()` method is explained in
-:ref:`ref_calibrating`, it is aimed at extracting information from the observed cluster
-to generate synthetic clusters such that they are as similar as possible to the observed
-cluster.
+This method requires two dictionaries as input arguments: a ``model`` , which
+contains fundamental parameters assigned to the observed cluster (however obtained), and
+a ``model_std``, which contains the standard deviations
+associated to each parameter in ``model``. These can be taken directly from the
+:py:meth:`asteca.Sampler.summary` of a fit. Using these two dictionaries, the method generates synthetic clusters sampled from a normal distribution centered on
+the ``model`` values with STDDEVs taken from the ``model_std`` values.
 
-The :py:meth:`asteca.Synthetic.cluster_properties()` method requires two input
-arguments: a ``model`` dictionary, which is a dictionary of fundamental parameters
-assigned to the observed cluster (however obtained), and a ``model_std`` dictionary,
-which contains the uncertainties (standard deviations) associated to each parameter in
-``model``. These can be taken directly from the :py:meth:`asteca.Sampler.summary`
-of a fit. The method generates ``N_models`` (``200`` by default) synthetic clusters,
-sampled from a normal distribution centered on the ``model`` values with
-STDDEVs taken from the ``model_std`` values. The distribution of each parameter is
-truncated to its valid range: the ranges of the loaded isochrones for ``met`` and
-``loga``, values ``>=0`` for ``alpha, beta, Av, DR, dm``, and ``>0`` for ``Rv``. Unlike
-clipping, this does not pile up models at the limits of the ranges; note however that
-for a parameter close to a limit (e.g.: ``Av=0.05`` with a STDDEV of ``0.1``) the mean of
-the sampled values is shifted away from it.
+From these synthetic clusters the method estimates, for each observed star 
+(see :ref:`stellar_data`):
 
-From these synthetic clusters the method estimates, for each observed star:
+- Its mass(es) assuming it is a single system, a binary system, and a BSS
+- Its probability of being either of those systems
 
-1. Its masses (for single and binary systems, and for probable BSSs)
-2. Its probability of being part of a binary system
-3. Its probability of being a blue straggler (BSS)
+and for the cluster (see :ref:`cluster_data`):
 
-and for the cluster:
+- The total binary fraction and total number of BSS (:ref:`cluster_bfr_bss`)
+- The initial, actual, and lost masses (:ref:`cluster_mass`)
 
-4. The total binary fraction
-5. The total number of BSSs
-6. The initial, actual, and lost masses
+The per-star values are stored under the ``stars`` key of the returned dictionary,
+and the cluster values under the ``cluster`` key, e.g.:
 
-The per-star values are returned under the ``stars`` key of the returned dictionary,
-and the cluster values under the ``cluster`` key. All of them are obtained from the same
-sampled synthetic clusters.
+.. code-block:: python
+
+    # Estimate per-star and cluster properties
+    props = synthcl.cluster_properties(model, model_std)
+
+    # Per-star data
+    stellar_data = props["stars"]
+
+    # Cluster data
+    cluster_data = props["cluster"]
 
 The :ref:`post_process_ntbk` tutorial contains examples on how to perform these analyses.
 The following sub-sections explain in more detail the methods used to estimate these parameters.
@@ -808,204 +703,105 @@ The following sub-sections explain in more detail the methods used to estimate t
 
 
 
-.. _stellar_parameters:
-
-Stellar parameters
-==================
 
 
-**ASteCA** provides a simple method to assign, for each member star of your observed
-cluster, its individual masses and probabilities of belonging to a binary system
-and/or of being a blue straggler star (BSS). The method is called
-:py:meth:`asteca.Synthetic.cluster_properties`, and it applies the following algorithm:
+.. _stellar_data:
 
-1. Starting from an observed cluster
-2. Generate a synthetic cluster with some fundamental parameters
-3. Select a given star from the observed cluster
-4. Find the closest synthetic star (in photometric space, with each magnitude and
-   color divided by the median uncertainty of the observed stars) to this observed
-   star
-5. Extract from that synthetic star its primary and secondary mass values (see
-   :ref:`stellar_masses`)
-6. Classify as a binary system if the synthetic star is a binary system (see
-   :ref:`binary_fraction`)
-7. Classify as a BSS if the observed star is located inside the BSS region of the CMD
-   (see :ref:`bss_total_number`)
-8. Repeat for all stars in the observed cluster
-9. Repeat for the ``N_models`` sampled synthetic clusters
+Stellar data
+============
 
-.. important::
+The ``stellar_data`` dictionary contains the following columns (keys):
 
-    If no binary systems were generated for the synthetic clusters, i.e.: if
-    ``alpha=0, beta=0``, then *all* the ``N_models`` secondary masses
-    assigned to *all* the observed stars will be ``NaN`` values.
+- ``star_id``: IDs of the observed stars, only included if the observed
+  :py:class:`asteca.Cluster` object contains them
+- ``mass_single``: mass of the star [:math:`M_{\odot}`] if it is a single system, or
+  of its primary star if it is a binary system
+- ``mass_single_std``: STDDEV of ``mass_single``
+- ``mass_binar``: mass of the secondary star [:math:`M_{\odot}`] if the star is a
+  binary system. ``NaN`` if it is never matched to a binary system
+- ``mass_binar_std``: STDDEV of ``mass_binar``
+- ``mass_bss``: mass of the star [:math:`M_{\odot}`] if it is a BSS. ``NaN`` if
+  ``isochs_young`` is not given
+- ``mass_bss_std``: STDDEV of ``mass_bss``
+- ``single_prob``: probability of being a single system
+- ``binar_prob``: probability of being a binary system
+- ``bss_prob``: probability of being a BSS
 
-At the end of this process each observed star will have ``N_models`` (synthetic)
-primary and secondary masses assigned, as well as ``N_models`` classifications as
-single or binary systems, and as BSS or non-BSS. From these values we obtain the
-median and STDDEV of the primary and secondary masses
-(``mass_single, mass_single_std, mass_binar, mass_binar_std``), and the probabilities
-of being a single system (``single_prob``), a binary system (``binar_prob``), or a BSS
-(``bss_prob``), which add up to ``1`` for each star. If a
-:py:class:`asteca.Isochrones` object with young isochrones is passed via the
-``isochs_young`` argument, the masses that the stars would have if they were BSSs are
-also estimated (``mass_bss, mass_bss_std``, see :ref:`bss_total_number`); otherwise
-these values are ``NaN``. This information is returned in a dictionary (which also
-includes the ``star_id`` array if the observed :py:class:`asteca.Cluster` object
-contains it), e.g. (shown as a ``pandas.DataFrame``, from the :ref:`post_process_ntbk`
-tutorial):
+Stars with no valid photometry are assigned ``NaN`` values.
 
+The :py:meth:`asteca.Synthetic.cluster_properties` method first generates ``N_models``
+synthetic clusters sampled from the ``model`` and ``model_std`` dictionaries. 
+For each observed star the method finds the closest synthetic star in each of
+these synthetic clusters, as well as the closest point on each young isochrone, if
+given.
 
-.. code-block:: python
+.. note::
 
-          mass_single  mass_single_std  mass_binar  mass_binar_std   mass_bss  \
-    0        0.542234         0.036235    0.183032        0.101305   0.414212
-    1        1.465200         0.112923    0.450634        0.314707   1.525796
-    2        1.091512         0.077389    0.265976        0.171113   1.247900
-    ...           ...              ...         ...             ...        ...
-    1425     4.055651         0.463716    1.521018        1.296145   8.264533
-    1426     4.272883         0.513176    1.362612        0.811626  11.851215
-    1427     4.272883         0.517638    1.362612        0.725992  14.954974
+    BSSs are not described by the synthetic clusters: they behave as younger, more
+    massive stars. To estimate the ``mass_bss`` values, an :py:class:`asteca.Isochrones`
+    object (same photometric system and ``log(age)<=7``) must be passed to
+    :py:meth:`asteca.Synthetic.cluster_properties` via its ``isochs_young`` argument.
+    If ``isochs_young`` is not provided, all ``mass_bss`` values are stored as ``NaN``.
+    A description of how BSSs are identified is given in the section
+    :ref:`bss_identification`.
 
-          mass_bss_std  single_prob  binar_prob  bss_prob
-    0         0.046071       0.5650      0.4350     0.000
-    1         0.079491       0.5750      0.4250     0.000
-    2         0.064786       0.5550      0.4450     0.000
-    ...            ...          ...         ...       ...
-    1425      0.387048       0.0000      0.0200     0.980
-    1426      0.481449       0.0000      0.0000     1.000
-    1427      0.573905       0.0019      0.0181     0.980
-
-
-The sub-sections that follow explain in more detail how the stellar masses are
-estimated, as well as how the binary and BSS probabilities can be used to estimate
-the total binary fraction and the total number of BSSs in the cluster.
-
-See the :ref:`post_process_ntbk` tutorial for a full example on how this analysis is
-performed for an observed cluster.
-
-
-
-.. _stellar_masses:
-
-Stellar masses
---------------
-
-For a given observed star ``i`` the :py:meth:`asteca.Synthetic.cluster_properties`
-method will assign two arrays of masses of ``N_models`` length each:
+A given observed star ``i`` will thus be assigned three arrays of masses of ``N_models``
+length each:
 
 .. code-block:: python
 
     observed_star_i = {
         m1_array: [0.5, 1.01, 0.32, ...],  # N_models estimates for the primary mass
         m2_array: [0.15, 0.69, NaN, ...],  # N_models estimates for the secondary mass
+        m3_array: [1.46, NaN, 2.79, ...],  # N_models estimates for the BSS mass
     }
 
-where ``m1_array`` contains the primary mass values of the closest synthetic stars to
-``observed_star_i`` in each of the ``N_models`` synthetic clusters, and ``m2_array``
-contains the secondary mass values of those same synthetic stars. If a given closest
-synthetic star is a single system, then the secondary mass value assigned to
-``observed_star_i`` will be ``NaN``.
+where:
 
-By taking the median and the STDDEV of these two arrays, we obtain an estimate of the
-primary and secondary masses (returned as ``mass_single`` and ``mass_binar``
-respectively), as well as their uncertainties (``mass_single_std`` and
-``mass_binar_std``), for each observed star, i.e.:
+- ``m1_array``: primary mass values of the closest synthetic stars to
+  ``observed_star_i`` in each of the ``N_models`` synthetic clusters,
+- ``m2_array``: secondary mass values of those same synthetic stars. If a given closest
+  synthetic star is a single system, then the secondary mass value assigned
+  will be ``NaN``.
+- ``m3_array``: BSS mass values of the closest points on the young isochrones to
+  ``observed_star_i`` (``Nan`` if ``isochs_young`` was not provided).
+
+By taking the median and the STDDEV of these arrays we obtain an estimate of the
+masses as well as their uncertainties for each observed star, i.e.:
 
 .. code-block:: python
 
     observed_star_i = {
-        mass_single: 0.73,  mass_single_std: 0.09,
-        mass_binar: 0.32,   mass_binar_std: 0.01,
+        mass_single: 0.73, mass_single_std: 0.09,
+        mass_binar: 0.32,  mass_binar_std: 0.01,
+        mass_bss: 2.68,    mass_bss_std: 0.21,
     }
 
-.. note::
+(the total mass of the observed star, if considered to be binary, can be estimated
+as ``m_tot = mass_single + mass_binar``).
 
-   All observed stars will have a primary and a secondary mass assigned after this
-   process, the secondary mass can be a ``NaN`` value. This does not mean that all
-   observed stars are binary systems. The user has to decide which observed stars are
-   binary systems and which ones are single systems. This is explained below.
+The probabilities are obtained by
+classifying the star in each synthetic cluster, and counting the number of synthetic
+clusters that assign it to each class. In a given synthetic cluster the star is:
 
-For observed stars associated to single systems, only the primary mass
-(``mass_single``) makes sense. On the other hand, for those observed stars better
-described as binary systems (i.e: those with ``binar_prob>0.5``), the secondary mass
-value estimated above (``mass_binar``) can be used to describe the total mass of the
-"`observed binary system`" as ``m_tot = mass_single + mass_binar``.
+- a BSS, if it falls in the BSS region of that synthetic cluster (see
+  :ref:`bss_identification`),
+- otherwise a binary system, if its closest synthetic star is a binary system,
+- otherwise a single system.
 
-For example, if ``observed_star_i`` has ``binar_prob=0.95`` we can decide that it is
-a binary system. Hence the primary and secondary mass values are valid and we can
-use them to describe the observed binary system as:
+The ``bss_prob``, ``binar_prob`` and ``single_prob`` values are the fractions of the
+synthetic clusters that assign the star to each of these classes, and thus add up to
+``1``.
 
-.. code-block:: python
-
-    observed_binary_star_i = {
-        mass_single: 0.73,  mass_single_std: 0.09,
-        mass_binar: 0.32,   mass_binar_std: 0.01,
-    }
-
-for a total mass of the binary system of ``m_tot = mass_single + mass_binar = 1.05``.
-
-If, on the other hand, ``observed_star_i`` has ``binar_prob=0.25`` we can decide that
-it is a single system. Hence the secondary mass value is of no interest and we can
-ignore it. The observed star will then be described as:
-
-.. code-block:: python
-
-    observed_single_star_i = {
-        mass_single: 0.73,  mass_single_std: 0.09,
-    }
-
-For the stars that are probable BSSs (large ``bss_prob``), neither of these masses is
-meaningful, and the ``mass_bss`` value should be used instead (see
-:ref:`bss_total_number`).
-
-
-
-
-.. _binary_fraction:
-
-Binary fraction
----------------
-
-The generation of synthetic binary systems is handled through the
-``alpha, beta`` parameters as explained in :ref:`intrinsic_parameters`.
-The ``alpha, beta`` parameters can be fixed to given values (e.g.:
-``alpha=0.09, beta=0.94`` to mimic the Offner et al. (2023) multiplicity fraction
-distribution), or they can be fitted, to obtain values that more closely matches the
-observed cluster's binary system distribution.
-
-There is thus no *total binary fraction* parameter used when generating synthetic
-clusters. This parameter is estimated by the
-:py:meth:`asteca.Synthetic.cluster_properties` method from the binary system
-probabilities. The binary probability of each star is the fraction of the ``N_models``
-synthetic clusters in which its closest synthetic star is a binary system, multiplied by
-``1-bss_prob``, so that probable BSSs are not counted as binary systems.
-
-Two estimates of the total binary fraction are returned:
-
-- ``binar_fr``: if each observed star is a binary system with probability
-  ``binar_prob``, independently of the other stars, the number of binary systems follows
-  a `Poisson-binomial distribution`_. This distribution is computed exactly, and the
-  ``(median, 16th, 84th)`` percentiles of the number of binary systems are divided by
-  the number of observed stars (with valid photometry).
-- ``binar_fr_models``: the fraction of the observed stars matched to a binary system in
-  each of the sampled synthetic clusters (each one weighted by ``1-bss_prob``), and its
-  ``(median, 16th, 84th)`` percentiles across the synthetic clusters.
-
-Both have the same mean, but ``binar_fr`` treats the stars as independent, while the
-binary systems assigned by a given synthetic cluster are not: they all share its
-fundamental parameters (e.g.: ``alpha, beta``). The spread of ``binar_fr_models``
-includes the uncertainty in these parameters, and it is usually much larger than that
-of ``binar_fr``, which only reflects the number of stars.
-
-.. _Poisson-binomial distribution: https://en.wikipedia.org/wiki/Poisson_binomial_distribution
+The estimation of the total binary fraction and number of BSSs in the cluster is
+described in :ref:`cluster_bfr_bss`.
 
 
 
 
 
 
-.. _bss_total_number:
+.. _bss_identification:
 
 Blue stragglers
 ---------------
@@ -1020,72 +816,107 @@ single point: it contains the stars that are both bluer and brighter than
 
 where the turn-off point ``(to_col, to_mag)`` is estimated by ASteCA for each of the
 synthetic clusters sampled by :py:meth:`asteca.Synthetic.cluster_properties`, and
-shifted ``-0.05`` in color to detach the region from the isochrone.
+shifted slightly in color to detach the region from the isochrone.
 
-To estimate the turn-off point, the isochrone of each synthetic cluster is cut at the
-cluster's maximum mass and its points are ordered by initial mass. Starting from the
-lowest mass, the main sequence gets bluer with increasing mass until the turn-off,
-after which the color increases (subgiant and giant branches). The turn-off point is
-the bluest point before the color rises more than ``0.3`` mag above it (this avoids
-stopping at small wiggles of the main sequence, such as the overshooting hook). If the
-color never rises this much (young isochrones), it is the bluest point of the
-isochrone.
-
-The turn-off point is not located on the ``DR=0`` isochrone (the isochrone returned
-by :py:meth:`asteca.Synthetic.get_isochrone`), which is the bluest edge of the
-synthetic cluster (see :ref:`dr_models`). For large ``DR`` values few stars, or none,
-lie close to it: for the ``foreground`` model, where ``f`` follows a normal
-distribution with mean ``0.5``, the isochrone falls far to the blue of the cluster
-and the BSS region misses most BSSs. Instead, the isochrone is moved to the absorption
-``Av + f_5 * DR``, where ``f_5`` is the 5th percentile of the ``f`` values of the
-selected model (``~0.23`` for ``foreground``, ``~0.03`` for ``internal``), i.e.: the
-blue edge of the bulk of the cluster's stars. This moves the turn-off point along the
-reddening vector, redder and fainter.
-
-``to_col_obs`` is
-the 5th percentile of the colors of the observed stars with magnitudes within
-``±0.25`` mag of ``to_mag`` (this range grows in steps of ``0.05`` mag until it holds
-at least 5 stars). This means the BSS region never extends redder than the bluest
-edge of the observed stars around the turn-off magnitude. As a result, main sequence
-stars are not classified as BSSs if the turn-off of the fitted isochrone is redder
-than the observed one (e.g. because of a small error in the fitted ``Av`` or
-``loga``). The ``bss_prob`` value of each observed star is the fraction of sampled
-synthetic clusters for which the star falls inside the BSS region.
-
-The default BSS region looks like this:
+The ``bss_prob`` value of each observed star is the fraction of sampled
+synthetic clusters for which the star falls inside the BSS region, shown in the
+figure below.
 
 .. figure:: ../_static/bss_region.webp
     :scale: 50%
     :align: center
 
-The turn-off point can also be given manually via the ``turn_off`` argument of
+The turn-off point can also be manually set via the ``turn_off`` argument of
 :py:meth:`asteca.Synthetic.cluster_properties`, as
 ``(color, magnitude, stddev_color, stddev_magnitude)``. In this case one point per
 sampled synthetic cluster is drawn from a normal distribution with these means and
-STDDEVs, and each one is used as given to define the BSS region (no color shift and
-no ``to_col_obs`` cap).
+STDDEVs, and each one is used as given to define the BSS region.
 
 
-BSSs are not described by the isochrone of the rest of the cluster: they behave as
-younger, more massive stars. Hence the ``mass_single`` and ``mass_binar`` values
-assigned to probable BSSs are not meaningful. To estimate their masses, an
-:py:class:`asteca.Isochrones` object with the same photometric system and isochrones
-with ``log(age)<=7`` can be passed to
-:py:meth:`asteca.Synthetic.cluster_properties` via its ``isochs_young`` argument (a
-``ValueError`` is raised if it has no such isochrones). For each observed star, the
-closest point on each young isochrone (all metallicities and all ages with
-``log(age)<=7``) is found, after moving the isochrone by distance modulus and
-extinction values sampled from the ``model`` and ``model_std`` dictionaries given to
-:py:meth:`asteca.Synthetic.cluster_properties`. The median and STDDEV of the masses of these
-points are returned as ``mass_bss`` and ``mass_bss_std``. These values are computed for
-all the observed stars, but they are only meaningful for those with large ``bss_prob``
-values. If ``isochs_young`` is not given, they are ``NaN`` and a warning is shown.
 
-The total number of BSSs in the cluster is returned as ``N_bss``: the
-``(median, 16th, 84th)`` percentiles of the Poisson-binomial distribution given by the
-``bss_prob`` values (see :ref:`binary_fraction`). A number of BSSs can also be obtained
-by applying a probability cut to the ``bss_prob`` values, as shown in the
-:ref:`post_process_ntbk` tutorial.
+
+
+
+
+
+.. _cluster_data:
+
+Cluster data
+============
+
+The ``cluster_data`` dictionary contains the following columns (keys). The first two are
+related to the binary fraction and number of BSSs in the cluster (see
+:ref:`cluster_bfr_bss`):
+
+- ``binar_fr``: total binary fraction (fraction of the observed stars
+  classified as binary systems)
+- ``N_bss``: total number of BSSs (number of observed stars found in the BSS region)
+
+the remaining keys describe the cluster's mass (all use [:math:`M_{\odot}`] units,
+see :ref:`cluster_mass`):
+
+- ``M_obs``: observed mass (sum of the masses of the observed stars)
+- ``M_phot``: photometric mass (mass of the faint members that are not observed)
+- ``M_actual``: actual (present day) mass (``= M_obs + M_phot``)
+- ``M_init``: initial mass of the cluster
+- ``M_evol``: mass lost via stellar evolution
+- ``M_dyn``: mass lost via dynamical effects (dissolution)
+
+Each value is given as its ``(median, 16th, 84th)`` percentiles across the sampled
+synthetic clusters (integers for ``N_bss``: the closest values of the synthetic
+clusters).
+
+
+
+.. _cluster_bfr_bss:
+
+Cluster binary fraction and BSSs
+--------------------------------
+
+**Binary fraction**
+
+The generation of synthetic binary systems is handled through the
+``alpha, beta`` parameters as explained in :ref:`intrinsic_parameters`.
+These parameters can be fixed to given values (e.g.:
+``alpha=0.09, beta=0.94`` to mimic the Offner et al. (2023) multiplicity fraction
+distribution), or they can be fitted, to obtain values that more closely match the
+observed cluster's binary system distribution.
+
+There is thus no *total binary fraction* parameter used when generating synthetic
+clusters. This value is estimated by the
+:py:meth:`asteca.Synthetic.cluster_properties` method using the same classification
+of the observed stars that gives their probabilities (see :ref:`stellar_data`).
+Each sampled synthetic cluster classifies an observed star as a binary system if its
+closest synthetic star is a binary system and it is outside of the BSS region of that
+synthetic cluster. The binary fraction of a sampled synthetic cluster is then the
+fraction of the observed stars that it classifies as binary
+systems. Stars in the BSS region are not counted as binary systems, so that the most
+probable BSSs do not inflate the binary fraction.
+
+The ``binar_fr`` value is given as the ``(median, 16th, 84th)`` percentiles of these
+per-model fractions. Since all the stars of a sampled synthetic cluster share the same
+fundamental parameters, its spread includes their uncertainty. The mean of the
+per-model fractions is equal to the mean of the ``binar_prob`` values of the observed
+stars.
+
+.. important::
+
+    The binary fraction mostly reflects the binary fraction of the models, which
+    ``alpha`` and ``beta`` set. If these parameters are fixed rather than fitted,
+    ``binar_fr`` largely repeats that assumption. It is a real measurement only when
+    both parameters are fitted.
+
+**Blue stragglers**
+
+The total number of BSSs in the cluster is returned as ``N_bss``. For each sampled
+synthetic cluster, it is the number of observed stars that
+fall in its BSS region (see :ref:`bss_identification`). The ``N_bss`` value is given
+as the ``(median, 16th, 84th)`` percentiles of these per-model numbers, as integers
+(the closest values of the sampled synthetic clusters). Its spread includes the
+uncertainty in the fundamental parameters, which move the turn-off point and thus the
+BSS region. The mean of the per-model numbers is equal to the sum of the ``bss_prob``
+values of the observed stars.
+
 
 
 
@@ -1093,7 +924,7 @@ by applying a probability cut to the ``bss_prob`` values, as shown in the
 .. _cluster_mass:
 
 Cluster mass
-============
+------------
 
 **ASteCA** is able to estimate different masses for an observed cluster via the
 :py:meth:`asteca.Synthetic.cluster_properties` method. This method uses the position
@@ -1256,3 +1087,84 @@ cluster's coordinates are available, the initial, evolutionary and dynamical mas
 ``NaN``. The parameters of the Galaxy's potential and of the cluster's disruption can be
 changed via the ``galaxy_potential`` and ``disruption`` arguments.
 
+
+
+
+
+.. _cmd_overlap:
+
+Goodness of fit
+***************
+
+The likelihood used by :py:class:`asteca.Sampler` (see :ref:`plr`) compares synthetic
+clusters for the *same* observed cluster, but its value can not be compared across
+clusters: even a perfect model gives :math:`d>0`, by an amount that depends on the
+number of stars and on the binning. To assess whether a synthetic cluster (e.g.: the
+one generated with the best fit parameters) is a good representation of the observed
+cluster, use the :py:meth:`asteca.Synthetic.cmd_overlap` method:
+
+.. code-block:: python
+
+    D, D_std = synthcl.cmd_overlap(best_fit_params)
+
+It generates the synthetic cluster with ``synthcl.generate(best_fit_params)``, compares
+it with the observed cluster used to calibrate the :obj:`synthcl` object (see
+:ref:`ref_calibrating`), and returns:
+
+.. math::
+
+    D = 1 - \frac{2\,K_{os}}{K_{oo} + K_{ss}}
+
+where :math:`K_{os}` is the mean of a Gaussian kernel over all the pairs of observed
+and synthetic stars, and :math:`K_{oo}` and :math:`K_{ss}` are its means over the pairs
+of *distinct* observed stars and of distinct synthetic stars. For two stars separated by
+:math:`(\Delta G, \Delta C)` in magnitude and color the kernel is:
+
+.. math::
+
+    k = \exp\left[-\frac{1}{4}\left(\frac{\Delta G^2}{h_G^2} +
+    \frac{\Delta C^2}{h_C^2}\right)\right]
+
+with :math:`h_G=0.3` and :math:`h_C=0.075` mag by default. :math:`D` is the squared
+difference between the observed and synthetic CMD densities, both smoothed with the
+kernel widths, normalized so that :math:`D=0` means the same distribution and
+:math:`D=1` means no overlap. ``D_std`` is the approximate standard deviation of
+:math:`D` for a correct model (a synthetic cluster drawn from the same distribution as
+the observed one), i.e.: the size of the fluctuations expected by chance. It decreases
+with the number of stars (e.g.: ~0.1 for 50 stars).
+
+.. figure:: ../_static/cmd_overlap.webp
+    :align: center
+
+The left and center panels show the observed cluster of the :ref:`paramfit_gof_ntbk`
+notebook with the synthetic clusters generated with its fitted parameters, and with a
+distance modulus larger by 0.5 mag. The ellipse shows the kernel widths, i.e.: the
+scale at which the two CMDs are compared. The right panel shows :math:`D` versus the
+distance modulus offset for the full observed cluster, and for random subsamples of 50
+and 200 of its stars (mean and standard deviation of 30 subsamples each). Its minimum
+is slightly above ``0`` as no model is a perfect description of a real cluster.
+
+As the kernel widths are fixed and stars are never compared with themselves, :math:`D`
+can be compared across clusters with any number of stars: a correct model gives
+:math:`D=0` on average, and a given mismatch gives on average the same :math:`D` (the
+three curves of the right panel overlap). Only the fluctuations grow for fewer stars.
+These can make :math:`D` negative, which simply means a match within the noise: the
+values are not clipped to ``0``, as this would bias them upwards for small clusters.
+
+In tests with simulated clusters :math:`D\leq 0.25` was found to be a reasonable
+general threshold for a good fit (a stricter one can be used for clusters with many
+stars). A warning is shown when :math:`D>0.25` and :math:`D>3\,D_{std}`, i.e.: when the
+value is also too large to be a chance fluctuation of a correct model.
+
+Notes:
+
+- The same kernel widths must be used for all the clusters whose :math:`D` values are
+  compared
+- :math:`D` is dominated by the most populated regions of the CMD: sparse field
+  contaminants barely affect it, but neither do mismatches in sparse regions (e.g.: a
+  turn-off or a few giants)
+- Both clusters must contain at least ``10`` stars (with valid photometry, for the
+  observed one), otherwise a ``ValueError`` is raised
+- For large clusters (more than ~550 observed and synthetic stars) the sums over the
+  pairs of stars are computed on a grid, which is much faster (e.g.: ~20 ms instead of
+  ~600 ms for 4,000 stars) and gives the same values within 0.1 ``D_std``

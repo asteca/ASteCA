@@ -3,22 +3,18 @@
 Installation
 ############
 
-**ASteCA** is a pure Python package that requires Python 3.12 or later. It can be
-installed locally or in a `Google Colaboratory <https://colab.google/>`_ notebook.
-For a local installation it is recommended to install it in its own environment, so
-that its dependencies do not conflict with those of other packages. Any of the tools below can be used for
-this; `uv`_ is the recommended one.
-
-All the commands below install ``asteca[all]``, i.e.: **ASteCA** together with its
+**ASteCA** can be installed locally or in a
+`Google Colaboratory <https://colab.google/>`_ notebook.
+For a local installation it is recommended to install it in its own environment.
+The commands below install ``asteca[all]``, i.e.: **ASteCA** together with its
 only optional dependency, `Numba`_.
 
 .. note::
 
-   `Numba`_ is not required but it is **highly** recommended. If it is installed, **ASteCA**
-   uses it to compile its most demanding functions (e.g.: the generation of synthetic
-   clusters and the likelihood evaluation), which makes the package considerably
-   faster. If it is not installed, **ASteCA** falls back to equivalent pure NumPy
-   functions. See :ref:`install_no_numba`.
+   `Numba`_ is not required but it is **highly** recommended as it makes the package
+   considerably faster. If it is not installed, **ASteCA** falls back to equivalent pure
+   NumPy functions. To install **ASteCA** without Numba, use  ``asteca`` instead of
+   ``asteca [all]`` in any of the commands below.
 
 
 uv (recommended)
@@ -40,7 +36,7 @@ Scripts are then run inside the project's environment with ``uv run``:
 
    uv run python my_script.py
 
-To install **ASteCA** in an existing environment instead, use
+To install **ASteCA** in an existing ``uv`` environment, use
 ``uv pip install "asteca[all]"``.
 
 
@@ -101,21 +97,6 @@ of the packages already loaded by Colab, e.g. NumPy, are upgraded), restart it a
 continue with the next cell. The installation must be repeated in every new Colab
 session.
 
-
-.. _install_no_numba:
-
-Installing without Numba
-========================
-
-If `Numba`_ can not be installed (for example, if it does not yet support your
-Python version or platform), install ``asteca`` instead of ``asteca[all]`` in any
-of the commands above, e.g.:
-
-.. code-block:: shell
-
-   uv add asteca
-
-`Numba`_ can be added later by installing ``asteca[all]``.
 
 
 
