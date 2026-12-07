@@ -251,7 +251,11 @@ pocoMC's t-pCN steps made a few percent of the fits much slower, with particles 
 for many iterations.
 
 As in pocoMC, the particles are moved until their mean log-posterior stops increasing,
-adapting the step size towards an acceptance rate of 0.234 along the way. Unlike pocoMC, the move does not end before a
+adapting the step size towards an acceptance rate of 0.234 along the way. Here the
+log-posterior is the tempered one, i.e. the log-likelihood times the current inverse
+temperature plus the log-prior, the log-density sampled by the moves (pocoMC does not
+multiply the log-likelihood by the inverse temperature; both are the same once the
+particles sample the posterior, and with uniform priors). Unlike pocoMC, the move does not end before a
 minimum number of steps, set from the mean acceptance rate of the steps so far so that
 a particle with that rate has a 5% probability of never being moved.
 

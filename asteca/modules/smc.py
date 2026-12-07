@@ -46,8 +46,12 @@ Changes with respect to pocoMC's algorithm:
   Each step is a valid Metropolis-Hastings kernel for the tempered posterior, and the
   choice between them does not depend on the state, so the move is valid; the
   fitted Student-t only changes its efficiency.
-- MCMC move: as in pocoMC, all the walkers are moved until the mean log-posterior stops
-  increasing, with the step size adapted along the way, but the move does not end
+- MCMC move: as in pocoMC, all the walkers are moved until their mean log-posterior
+  stops increasing, with the step size adapted along the way. Here that is the
+  tempered log-posterior ``beta * logl + logp``, the log-density (up to a constant)
+  of the distribution the moves sample; pocoMC monitors ``logl + logp`` at all
+  inverse temperatures. Both are the same at ``beta=1`` and with uniform priors
+  (constant ``logp``). The move does not end
   before a minimum number of steps, after which a walker with the mean acceptance rate
   of the steps so far would have stayed at its starting point with probability
   :py:data:`UNMOVED_TARGET`. With a rough likelihood the plateau is reached after a
@@ -78,6 +82,15 @@ Changes with respect to pocoMC's code, which do not change the results:
   jitter (:py:func:`chol_with_jitter`) when the matrix is not numerically positive
   definite. pocoMC has neither: such inputs give an error (or invalid values)
   there.
+- Guards against inputs that pocoMC does not handle (they are never triggered in
+  ASteCA's fits, where :py:class:`asteca.Sampler` maps non-finite log-likelihoods to
+  ``-inf``): a NaN or ``+inf`` log-likelihood raises an error, the Student-t fit
+  requires more points than dimensions and adds a diagonal jitter to a singular
+  scale matrix inside its EM iterations, the Cholesky factorization rejects
+  non-finite input or output, the step size of the pCN steps has a floor
+  (:py:data:`SIGMA_MIN`) instead of pocoMC's reflection of negative values with
+  ``abs()``, and the bisection of the next inverse temperature stops after
+  :py:data:`BISECT_MAX_ITER` iterations.
 
 References:
 
@@ -121,6 +134,10 @@ T_FIT_TOL = 1e-4
 # the size of that step in units of the fitted Student-t scale
 LOCAL_PROB = 0.25
 LOCAL_SCALE = 0.2
+# Smallest step size of the pCN steps (pocoMC reflects negative values with abs())
+SIGMA_MIN = 1e-3
+# Maximum number of bisection iterations in the choice of the next inverse temperature
+BISECT_MAX_ITER = 100
 
 
 class PersistentSMC:
@@ -269,7 +286,7 @@ class PersistentSMC:
             u = self.scaler.forward(x)
             logdetj = self.scaler.inverse(u)[1]
             logp = self.log_prior(x)
-            logl = self.log_like(x)
+            logl = _check_logl(self.log_like(x))
             self.calls += self.n_active
 
             # Replace prior particles with infinite likelihoods by finite ones
@@ -368,19 +385,20 @@ class PersistentSMC:
             beta, ess_est = beta_max, ess_max
             _, logz = self.particles.compute_logw_and_logz(beta)
         else:
-            while True:
+            # Capped: past ~60 iterations the midpoint no longer changes
+            for _ in range(BISECT_MAX_ITER):
                 beta = (beta_max + beta_min) * 0.5
                 _, ess_est = weights_and_ess(beta)
                 if (
                     np.abs(ess_est - self.n_effective) < 0.01 * self.n_effective
                     or beta == 1.0
                 ):
-                    _, logz = self.particles.compute_logw_and_logz(beta)
                     break
                 elif ess_est < self.n_effective:
                     beta_max = beta
                 else:
                     beta_min = beta
+            _, logz = self.particles.compute_logw_and_logz(beta)
 
         logw, _ = self.particles.compute_logw_and_logz(beta)
         weights = np.exp(logw - np.max(logw))
@@ -458,8 +476,9 @@ class PersistentSMC:
         self, state: dict, kernel: tuple, sigma: float
     ) -> tuple[int, float, float, int]:
         """Adaptive MCMC move of the walkers in ``state`` (updated in place): the
-        step size is adapted towards an acceptance rate of 0.234, and the move ends
-        once the mean log-posterior has not increased for long enough, or after
+        step size is adapted towards an acceptance rate of 0.234 (with a floor of
+        :py:data:`SIGMA_MIN`), and the move ends once the mean tempered log-posterior
+        ``beta * logl + logp`` has not increased for long enough, or after
         ``n_max_steps`` steps (pocoMC), but not before the minimum number of steps of
         :py:func:`_min_steps` for the mean acceptance rate of the steps so far (up to
         ``n_cap_steps`` steps).
@@ -475,10 +494,11 @@ class PersistentSMC:
             of the move, and number of likelihood calls
         :rtype: tuple[int, float, float, int]
         """
+        beta = kernel[0]
         n_dim = state["x"].shape[1]
         n_calls = 0
         alpha_means = []
-        logp2_val = np.mean(state["logl"] + state["logp"])
+        logp2_val = np.mean(beta * state["logl"] + state["logp"])
         cnt, i, plateau = 0, 0, False
         while True:
             i += 1
@@ -487,16 +507,17 @@ class PersistentSMC:
             alpha_means.append(float(np.mean(alpha)))
 
             # Adapt the scale towards an acceptance rate of 0.234 (diminishing
-            # adaptation)
-            sigma = np.abs(
+            # adaptation), between SIGMA_MIN and min(2.38 / sqrt(dim), 0.99)
+            sigma = np.maximum(
                 np.minimum(
                     sigma + 1 / (i + 1) ** 0.75 * (np.mean(alpha) - 0.234),
                     np.minimum(2.38 / n_dim**0.5, 0.99),
-                )
+                ),
+                SIGMA_MIN,
             )
 
-            # Stop once the mean logP has not increased for long enough
-            logp2_val_new = np.mean(state["logl"] + state["logp"])
+            # Stop once the mean tempered logP has not increased for long enough
+            logp2_val_new = np.mean(beta * state["logl"] + state["logp"])
             if logp2_val_new > logp2_val:
                 cnt = 0
                 logp2_val = logp2_val_new
@@ -562,7 +583,7 @@ class PersistentSMC:
 
         logl_prime = np.full(n_walkers, -np.inf)
         if finite_msk.any():
-            logl_prime[finite_msk] = self.log_like(x_prime[finite_msk])
+            logl_prime[finite_msk] = _check_logl(self.log_like(x_prime[finite_msk]))
         n_calls = int(np.sum(finite_msk))
 
         # Metropolis-Hastings acceptance. pCN steps: ratio of the reference densities
@@ -768,7 +789,12 @@ def fit_mvt_fixed_nu(
     :param tol: Convergence tolerance
     :type tol: float
 
-    :raises ValueError: If ``data`` is not a 2-D array of finite values
+    The scale matrix is passed through :py:func:`chol_with_jitter` before each
+    solve, so a singular matrix (e.g.: identical or collinear points) gets a small
+    diagonal jitter instead of raising an error.
+
+    :raises ValueError: If ``data`` is not a 2-D array of finite values with more
+        points than dimensions, or all its points are identical
 
     :return: Location, and scale matrix
     :rtype: tuple[np.ndarray, np.ndarray]
@@ -779,9 +805,16 @@ def fit_mvt_fixed_nu(
     if not np.all(np.isfinite(data)):
         raise ValueError("data contains non-finite values")
     n, dim = data.shape
+    if n <= dim:
+        raise ValueError(
+            f"data must have more points than dimensions, got {n} <= {dim}"
+        )
+    if np.all(data == data[0]):
+        raise ValueError("all the points in data are identical")
 
     mu = np.median(data, 0)
     S = np.cov(data.T) * (n - 1) / n + np.diag(np.var(data, 0)) / n
+    S = chol_with_jitter(S)[0]
     for _ in range(max_iter):
         # E-step: weights of the points from the current location and scale
         diff = data - mu
@@ -790,7 +823,7 @@ def fit_mvt_fixed_nu(
         # M-step: new location, then the scale matrix around it
         mu_new = (w @ data) / np.sum(w)
         diff = data - mu_new
-        S_new = (w[:, None] * diff).T @ diff / n
+        S_new = chol_with_jitter((w[:, None] * diff).T @ diff / n)[0]
 
         d_mu = mu_new - mu
         d_mu = np.sqrt(d_mu @ np.linalg.solve(S_new, d_mu))
@@ -813,28 +846,54 @@ def chol_with_jitter(
     :param n_tries: Maximum number of jittered tries
     :type n_tries: int
 
-    :raises np.linalg.LinAlgError: If the matrix is not positive definite after the
-        last try
+    :raises ValueError: If ``matrix`` is not a square 2-D array of finite values, or
+        its factor is not finite
+    :raises np.linalg.LinAlgError: If the matrix is not positive definite and has a
+        zero trace, or after the last try
 
     :return: The matrix that was factorized (with the jitter, if any), and its
         lower Cholesky factor
     :rtype: tuple[np.ndarray, np.ndarray]
     """
+    if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:
+        raise ValueError(f"matrix must be square, got shape {matrix.shape}")
+    if not np.all(np.isfinite(matrix)):
+        raise ValueError("matrix contains non-finite values")
+
+    def factor(m):
+        chol = np.linalg.cholesky(m)
+        if not np.all(np.isfinite(chol)):
+            raise ValueError("Cholesky factor contains non-finite values")
+        return m, chol
+
     try:
-        return matrix, np.linalg.cholesky(matrix)
+        return factor(matrix)
     except np.linalg.LinAlgError:
         pass
     dim = len(matrix)
-    jitter = 1e-10 * max(abs(float(np.trace(matrix))) / dim, 1e-300)
+    scale = abs(float(np.trace(matrix))) / dim
+    if not scale > 0.0:
+        raise np.linalg.LinAlgError("Zero trace: no scale for the jitter")
+    jitter = 1e-10 * scale
     for _ in range(n_tries):
-        m_jit = matrix + jitter * np.eye(dim)
         try:
-            return m_jit, np.linalg.cholesky(m_jit)
+            return factor(matrix + jitter * np.eye(dim))
         except np.linalg.LinAlgError:
             jitter *= 10.0
     raise np.linalg.LinAlgError(
         f"Scale matrix not positive definite after {n_tries} jittered tries"
     )
+
+
+def _check_logl(logl: np.ndarray) -> np.ndarray:
+    """Return ``logl`` after checking that it has no NaN or ``+inf`` values
+    (``-inf``, a zero likelihood, is allowed)
+
+    :raises ValueError: If ``logl`` has NaN or ``+inf`` values
+    """
+    if np.any(np.isnan(logl) | np.isposinf(logl)):
+        raise ValueError("The log-likelihood returned NaN or +inf values")
+    return logl
 
 
 def _min_steps(accept: float, target: float) -> int:
