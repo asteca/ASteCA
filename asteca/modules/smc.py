@@ -88,18 +88,25 @@ Changes with respect to pocoMC's code, which do not change ASteCA's results:
 - Prior draws with a zero likelihood (``logl = -inf``) are kept in the initial
   sample, with ``L^0 = 1`` at ``beta = 0`` (:py:func:`_tempered_logl`), and get a zero
   weight at ``beta > 0``. pocoMC replaces them with copies of the draws with finite
-  likelihoods, which biases the prior sample and the evidence. ASteCA's likelihood is
-  always finite, so this never happens in its fits.
+  likelihoods, which biases the prior sample and the evidence. If the likelihood is
+  zero on most of the prior, too few draws may fall where it is not: an error is
+  raised if the next inverse temperature cannot reach the target ESS and no more
+  than ``n_dim`` distinct samples have a finite log-likelihood (the Student-t fit
+  would be degenerate). ASteCA's likelihood is always finite, so this never happens
+  in its fits.
 - Guards against inputs that pocoMC does not handle (they are never triggered in
   ASteCA's fits, where :py:class:`asteca.Sampler` maps non-finite log-likelihoods to
   ``-inf``): a log-likelihood with a shape other than ``(n,)`` or with NaN or
   ``+inf`` values raises an error, the Student-t fit
   requires more points than dimensions and adds a diagonal jitter to a singular
   scale matrix inside its EM iterations, the Cholesky factorization rejects
-  non-symmetric or non-finite input and non-finite output, the step size of the pCN steps has a floor
+  non-symmetric or non-finite input and non-finite output (and averages the matrix
+  with its transpose, removing rounding asymmetries), the step size of the pCN steps has a floor
   (:py:data:`SIGMA_MIN`) instead of pocoMC's reflection of negative values with
   ``abs()``, and the bisection of the next inverse temperature stops after
-  :py:data:`BISECT_MAX_ITER` iterations.
+  :py:data:`BISECT_MAX_ITER` iterations (it only fails to converge if the ESS jumps
+  as a function of beta, i.e. with zero likelihoods, see above). The stored
+  particle history is read-only.
 
 Validation: each MCMC step is a valid Metropolis-Hastings kernel, but the moves are
 adapted from averages over the walkers (the Student-t fit, the step size, the
@@ -192,7 +199,7 @@ class PersistentSMC:
     :type dynamic: bool
     :param callback: Function called at the end of each iteration with the dictionary
         of the current particles (used to print the progress). Its arrays are the
-        ones stored in the particle history and must not be modified. After the
+        ones stored in the particle history, and are read-only. After the
         warm-up, ``weights`` are those of the weighted particles of all the
         iterations before the resampling, not of the resampled ``x``
     :type callback: Callable[[dict], None] | None
@@ -413,6 +420,7 @@ class PersistentSMC:
             _, logz = self.particles.compute_logw_and_logz(beta)
         else:
             # Capped: past ~60 iterations the midpoint no longer changes
+            converged = False
             for _ in range(BISECT_MAX_ITER):
                 beta = (beta_max + beta_min) * 0.5
                 _, ess_est = weights_and_ess(beta)
@@ -420,11 +428,16 @@ class PersistentSMC:
                     np.abs(ess_est - self.n_effective) < 0.01 * self.n_effective
                     or beta == 1.0
                 ):
+                    converged = True
                     break
                 elif ess_est < self.n_effective:
                     beta_max = beta
                 else:
                     beta_min = beta
+            if not converged:
+                # Only possible if the ESS jumps as a function of beta: samples with
+                # a zero likelihood (logl = -inf) lose their weight at any beta > 0
+                self._check_n_finite()
             _, logz = self.particles.compute_logw_and_logz(beta)
 
         logw, _ = self.particles.compute_logw_and_logz(beta)
@@ -451,6 +464,19 @@ class PersistentSMC:
         self.current["weights"] = weights
         self.current["ess"] = ess_est
         self.current["iter"] = self.t
+
+    def _check_n_finite(self) -> None:
+        """Raise an error if no more than ``n_dim`` distinct stored samples have a
+        finite log-likelihood, too few to fit the Student-t proposal"""
+        msk = np.isfinite(self.particles.get("logl", flat=True))
+        x = self.particles.get("x", flat=True)[msk]
+        n_distinct = len(np.unique(x, axis=0))
+        if n_distinct <= self.n_dim:
+            raise ValueError(
+                f"Only {n_distinct} distinct samples have a non-zero likelihood "
+                "(logl > -inf), too few to fit the proposal: increase n_effective "
+                "or narrow the priors"
+            )
 
     def _train(self) -> None:
         """Fit the Student-t distribution used by the MCMC proposals"""
@@ -706,8 +732,13 @@ class Particles:
         self.past = {k: [] for k in self.keys}
 
     def update(self, data: dict) -> None:
+        """Store the values of ``data``. The arrays are stored without a copy and
+        made read-only, so the history cannot be changed through them (e.g.: by the
+        callback)"""
         for key in self.keys:
             if key in data:
+                if isinstance(data[key], np.ndarray):
+                    data[key].setflags(write=False)
                 self.past[key].append(data[key])
 
     def get(self, key: str, index: int | None = None, flat: bool = False):
@@ -867,7 +898,9 @@ def fit_mvt_fixed_nu(
 def chol_with_jitter(
     matrix: np.ndarray, n_tries: int = 5
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Cholesky factor of a symmetric matrix. If the factorization fails, a diagonal
+    """Cholesky factor of a symmetric matrix, after averaging it with its transpose
+    (so the returned matrix, its inverse and its factor describe the same matrix,
+    not only its lower triangle). If the factorization fails, a diagonal
     jitter is added, starting at ``1e-10 * trace / dim`` and growing by a factor of
     10 at each of up to ``n_tries`` tries.
 
@@ -882,8 +915,8 @@ def chol_with_jitter(
     :raises np.linalg.LinAlgError: If the matrix is not positive definite and has a
         zero trace, or after the last try
 
-    :return: The matrix that was factorized (with the jitter, if any), and its
-        lower Cholesky factor
+    :return: The symmetrized matrix that was factorized (with the jitter, if any),
+        and its lower Cholesky factor
     :rtype: tuple[np.ndarray, np.ndarray]
     """
     if matrix.ndim != 2 or matrix.shape[0] != matrix.shape[1]:
@@ -894,6 +927,7 @@ def chol_with_jitter(
     # within ~1e-16 (rounding), well below this tolerance
     if np.max(np.abs(matrix - matrix.T)) > 1e-8 * np.max(np.abs(matrix)):
         raise ValueError("matrix is not symmetric")
+    matrix = 0.5 * (matrix + matrix.T)
 
     def factor(m):
         chol = np.linalg.cholesky(m)
