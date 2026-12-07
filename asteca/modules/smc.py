@@ -1,5 +1,5 @@
 """Sequential Monte Carlo core used by :py:class:`asteca.Sampler`: adaptive
-tempering with persistent sampling and t-pCN MCMC moves.
+tempering with persistent sampling and Student-t preconditioned MCMC moves.
 
 This module is adapted from pocoMC v1.2.6 (https://github.com/minaskar/pocomc),
 Copyright 2022-Now Minas Karamanis (https://github.com/minaskar) and contributors,
@@ -11,17 +11,41 @@ Only the parts of pocoMC used by ASteCA are kept: bounded priors (uniform, or
 transform and a diagonal affine scaling, persistent sampling (importance weights that
 combine the particles of all the iterations), the choice of the next inverse
 temperature by bisection on the effective sample size (ESS) with the dynamic
-adjustment of the target ESS, multinomial resampling, and
-t-preconditioned Crank-Nicolson (t-pCN) MCMC moves, whose proposals use a Student-t
-fitted to the particles in each iteration. The normalizing flow (and thus PyTorch),
+adjustment of the target ESS, multinomial resampling, and MCMC moves whose
+proposals use a Student-t fitted to the particles in each iteration. The normalizing flow (and thus PyTorch),
 i.e.: the preconditioning that gives Preconditioned Monte Carlo (PMC) its name, the
 evidence estimation with the flow, the blobs, the checkpointing and the
 multiprocessing pools are not included. Hence this is not PMC but the Sequential
-Monte Carlo sampler that pocoMC runs with ``precondition=False``, with the two changes
-below (and the same results otherwise).
+Monte Carlo sampler that pocoMC runs with ``precondition=False``, with the three
+changes below (and the same results otherwise).
 
 Changes with respect to pocoMC's algorithm:
 
+- MCMC proposal: pocoMC fits a Student-t to the particles (EM, ``fit_mvstud``) for
+  its t-preconditioned Crank-Nicolson (t-pCN) steps, which draw the scale of each
+  walker's step conditional on its position. That fit always returns ``nu = inf``
+  (it tests the sign of the score of ``nu`` at ``nu = 1e300``, where it is zero), so
+  all the steps are Gaussian pCN steps. Here the Student-t is fitted with
+  ``nu = T_NU`` fixed (:py:func:`fit_mvt_fixed_nu`), with the standard EM M-step (the
+  new location first, then the scale matrix around it; pocoMC uses the previous
+  location for the scale matrix) and a convergence test on both the location and the
+  scale matrix (pocoMC tests only ``nu``). At each step each walker makes,
+  independently, one of two moves:
+
+  - with probability ``1 - LOCAL_PROB``, a Gaussian pCN step reversible with respect
+    to ``N(mu, s * S)`` (``mu, S``: location and scale matrix of the Student-t), with
+    ``s ~ InvGamma(nu / 2, nu / 2)`` drawn independently of the walker's position.
+    Over ``s`` these steps have the heavy tails of the Student-t, with no
+    position-dependent scale (with pocoMC's t-pCN and ``nu = 3``, a few percent of
+    the fits were much slower, with walkers stuck for many iterations);
+  - with probability ``LOCAL_PROB``, a random-walk Metropolis step
+    ``u' = u + LOCAL_SCALE * L z`` (``L L^T = S``, ``z`` standard normal), which
+    frees the walkers stuck where the pCN steps are rejected (the pCN step size is
+    often near its maximum of ``0.99``, i.e.: close to independence proposals).
+
+  Each step is a valid Metropolis-Hastings kernel for the tempered posterior, and the
+  choice between them does not depend on the state, so the move is valid; the
+  fitted Student-t only changes its efficiency.
 - MCMC move: as in pocoMC, all the walkers are moved until the mean log-posterior stops
   increasing, with the step size adapted along the way, but the move does not end
   before a minimum number of steps, after which a walker with the mean acceptance rate
@@ -49,6 +73,11 @@ Changes with respect to pocoMC's code, which do not change the results:
   with pocoMC's computation, so the kept samples and weights are identical. In
   pocoMC this function dominated the run time of the sampler itself (excluding the
   likelihood).
+- The Student-t fit checks that its input is a 2-D array of finite values, and the
+  Cholesky factor of the fitted scale matrix falls back to adding a small diagonal
+  jitter (:py:func:`chol_with_jitter`) when the matrix is not numerically positive
+  definite. pocoMC has neither: such inputs give an error (or invalid values)
+  there.
 
 References:
 
@@ -68,7 +97,7 @@ from collections.abc import Callable
 from typing import TYPE_CHECKING
 
 import numpy as np
-from scipy import optimize, special
+from scipy import special
 
 if TYPE_CHECKING:
     from .prior import Prior
@@ -83,11 +112,21 @@ UNMOVED_TARGET = 0.05
 DISTINCT_MAX_ITERS = 40
 # Keys of the arrays of the moved walkers
 _STATE_KEYS = ("u", "x", "logdetj", "logl", "logp")
+# MCMC move (see the module's docstring): degrees of freedom of the Student-t fitted to
+# the particles, and maximum number of iterations and tolerance of its EM fit
+T_NU = 3.0
+T_FIT_MAX_ITER = 20
+T_FIT_TOL = 1e-4
+# Probability that a walker makes a local random-walk step instead of a pCN step, and
+# the size of that step in units of the fitted Student-t scale
+LOCAL_PROB = 0.25
+LOCAL_SCALE = 0.2
 
 
 class PersistentSMC:
     """Sequential Monte Carlo sampler with adaptive tempering, persistent sampling,
-    and t-pCN moves (pocoMC without the normalizing flow preconditioning).
+    and Student-t preconditioned MCMC moves (pocoMC without the normalizing flow
+    preconditioning; see the module's docstring).
 
     :param log_like: Vectorized log-likelihood, takes an array of shape
         ``(n_particles, n_dim)`` and returns an array of shape ``(n_particles,)``
@@ -160,7 +199,7 @@ class PersistentSMC:
             / self.n_active
         )
 
-        # Proposal scale of the t-pCN moves
+        # Step size of the pCN steps
         self.proposal_scale = 2.38 / self.n_dim**0.5
 
         # Probit + affine reparameterization (fitted on the prior samples)
@@ -369,7 +408,7 @@ class PersistentSMC:
         self.current["iter"] = self.t
 
     def _train(self) -> None:
-        """Fit the Student-t distribution used by the t-pCN proposals"""
+        """Fit the Student-t distribution used by the MCMC proposals"""
         self.geometry.fit(self.current["u"], weights=self.current["weights"])
 
     def _resample(self) -> None:
@@ -382,8 +421,8 @@ class PersistentSMC:
             self.current[key] = self.current[key][idx]
 
     def _mutate(self) -> None:
-        """Move the particles with t-preconditioned Crank-Nicolson MCMC"""
-        results = self._tpcn()
+        """Move the particles with MCMC steps"""
+        results = self._move()
         for key in ("u", "x", "logdetj", "logl", "logp"):
             self.current[key] = results[key]
         self.current["efficiency"] = results["efficiency"] / (2.38 / self.n_dim**0.5)
@@ -393,18 +432,18 @@ class PersistentSMC:
         self.current["calls"] = self.calls
         self.proposal_scale = results["proposal_scale"]
 
-    def _tpcn(self) -> dict:
-        """t-preconditioned Crank-Nicolson moves in the unbounded space (see the
-        module's docstring)"""
+    def _move(self) -> dict:
+        """MCMC move in the unbounded space, with proposals from the Student-t
+        fitted to the particles (see the module's docstring)"""
         cur = self.current
         beta = cur["beta"]
-        mu, cov, nu = self.geometry.t_mean, self.geometry.t_cov, self.geometry.t_nu
-        kernel = (beta, mu, np.linalg.inv(cov), np.linalg.cholesky(cov), nu)
+        geo = self.geometry
+        kernel = (beta, geo.t_mean, geo.t_inv, geo.t_chol, geo.t_nu)
         sigma = min(self.proposal_scale, 0.99)
         # Walkers that are moved
         state = {k: cur[k].copy() for k in _STATE_KEYS}
 
-        n_steps, sigma, accept, n_calls = self._tpcn_adaptive(state, kernel, sigma)
+        n_steps, sigma, accept, n_calls = self._move_adaptive(state, kernel, sigma)
 
         return {
             **state,
@@ -415,10 +454,10 @@ class PersistentSMC:
             "proposal_scale": sigma,
         }
 
-    def _tpcn_adaptive(
+    def _move_adaptive(
         self, state: dict, kernel: tuple, sigma: float
     ) -> tuple[int, float, float, int]:
-        """Adaptive t-pCN move of the walkers in ``state`` (updated in place): the
+        """Adaptive MCMC move of the walkers in ``state`` (updated in place): the
         step size is adapted towards an acceptance rate of 0.234, and the move ends
         once the mean log-posterior has not increased for long enough, or after
         ``n_max_steps`` steps (pocoMC), but not before the minimum number of steps of
@@ -427,7 +466,7 @@ class PersistentSMC:
 
         :param state: Walkers (``u, x, logdetj, logl, logp`` arrays), updated in place
         :type state: dict
-        :param kernel: ``(beta, mu, inv_cov, chol_cov, nu)`` of the t-pCN proposal
+        :param kernel: ``(beta, mu, inv_scale, chol_scale, nu)``, see :py:meth:`_mcmc_step`
         :type kernel: tuple
         :param sigma: Initial step size
         :type sigma: float
@@ -443,7 +482,7 @@ class PersistentSMC:
         cnt, i, plateau = 0, 0, False
         while True:
             i += 1
-            alpha, calls = self._tpcn_step(state, kernel, sigma)
+            alpha, calls = self._mcmc_step(state, kernel, sigma)
             n_calls += calls
             alpha_means.append(float(np.mean(alpha)))
 
@@ -476,35 +515,42 @@ class PersistentSMC:
 
         return i, float(sigma), float(np.mean(alpha_means)), n_calls
 
-    def _tpcn_step(
+    def _mcmc_step(
         self, state: dict, kernel: tuple, sigma: float
     ) -> tuple[np.ndarray, int]:
-        """One t-pCN Metropolis-Hastings step of all the walkers in ``state``
-        (updated in place).
+        """One MCMC step of all the walkers in ``state`` (updated in place): each
+        walker makes, independently, a local random-walk Metropolis step (probability
+        :py:data:`LOCAL_PROB`) or a scale-mixture pCN step (see the module's
+        docstring).
 
         :param state: Walkers (``u, x, logdetj, logl, logp`` arrays), updated in place
         :type state: dict
-        :param kernel: ``(beta, mu, inv_cov, chol_cov, nu)`` of the t-pCN proposal
+        :param kernel: Inverse temperature, and location, inverse and Cholesky factor
+            of the scale matrix, and degrees of freedom of the fitted Student-t
         :type kernel: tuple
-        :param sigma: Step size
+        :param sigma: Step size of the pCN steps
         :type sigma: float
 
         :return: Acceptance probabilities, and number of likelihood calls
         :rtype: tuple[np.ndarray, int]
         """
-        beta, mu, inv_cov, chol_cov, nu = kernel
+        beta, mu, inv_scale, chol_scale, nu = kernel
         u, x = state["u"], state["x"]
         logdetj, logl, logp = state["logdetj"], state["logl"], state["logp"]
         n_walkers, n_dim = x.shape
 
         diff = u - mu
         # Mahalanobis distances of the current points
-        maha = np.einsum("ij,jk,ik->i", diff, inv_cov, diff)
-        # Scale mixture variables (one per walker)
-        s = 1.0 / self.rng.gamma((n_dim + nu) / 2, 2.0 / (nu + maha))
-        # Propose new points in the unbounded space
-        z = self.rng.randn(n_walkers, n_dim) @ chol_cov.T
+        maha = np.einsum("ij,jk,ik->i", diff, inv_scale, diff)
+        # Scale of each walker's pCN step, s ~ InvGamma(nu/2, nu/2), drawn
+        # independently of its position
+        s = 1.0 / self.rng.gamma(nu / 2, 2.0 / nu, size=n_walkers)
+        z = self.rng.randn(n_walkers, n_dim) @ chol_scale.T
+        # pCN proposals, reversible with respect to N(mu, s * scale)
         u_prime = mu + (1.0 - sigma**2) ** 0.5 * diff + sigma * np.sqrt(s)[:, None] * z
+        # Walkers that make a local random-walk step instead (symmetric proposal)
+        loc = self.rng.rand(n_walkers) < LOCAL_PROB
+        u_prime[loc] = u[loc] + LOCAL_SCALE * z[loc]
 
         # Transform to the parameter space
         x_prime, logdetj_prime = self.scaler.inverse(u_prime)
@@ -519,23 +565,22 @@ class PersistentSMC:
             logl_prime[finite_msk] = self.log_like(x_prime[finite_msk])
         n_calls = int(np.sum(finite_msk))
 
-        # Metropolis-Hastings acceptance
+        # Metropolis-Hastings acceptance. pCN steps: ratio of the reference densities
+        # N(mu, s * scale) at the current and proposed points; random-walk steps: none
         diff_prime = u_prime - mu
-        maha_prime = np.einsum("ij,jk,ik->i", diff_prime, inv_cov, diff_prime)
-        A = -(n_dim + nu) / 2 * np.log(1 + maha_prime / nu)
-        B = -(n_dim + nu) / 2 * np.log(1 + maha / nu)
+        maha_prime = np.einsum("ij,jk,ik->i", diff_prime, inv_scale, diff_prime)
+        lref = (maha_prime - maha) / (2.0 * s)
+        lref[loc] = 0.0
         with np.errstate(invalid="ignore", over="ignore"):
             alpha = np.minimum(
                 1.0,
                 np.exp(
-                    logl_prime * beta
-                    - logl * beta
+                    (logl_prime - logl) * beta
                     + logp_prime
                     - logp
                     + logdetj_prime
                     - logdetj
-                    - A
-                    + B
+                    + lref
                 ),
             )
         alpha[np.isnan(alpha)] = 0.0
@@ -680,70 +725,116 @@ class Reparameterize:
 
 
 class Geometry:
-    """Multivariate Student-t fitted to the (resampled) weighted particles"""
+    """Multivariate Student-t with ``T_NU`` degrees of freedom fitted to the
+    (resampled) weighted particles: location ``t_mean``, scale matrix ``t_scale``
+    (the covariance is ``nu / (nu - 2)`` times the scale matrix), its inverse
+    ``t_inv`` and its Cholesky factor ``t_chol``."""
 
     def __init__(self, rng: np.random.RandomState) -> None:
         self.rng = rng
         self.t_mean: np.ndarray
-        self.t_cov: np.ndarray
+        self.t_scale: np.ndarray
+        self.t_inv: np.ndarray
+        self.t_chol: np.ndarray
         self.t_nu: float
 
     def fit(self, theta: np.ndarray, weights: np.ndarray) -> None:
         idx = systematic_resample(len(theta), weights, self.rng)
-        self.t_mean, self.t_cov, self.t_nu = fit_mvstud(theta[idx])
-        if not np.isfinite(self.t_nu):
-            self.t_nu = 1e6
+        self.t_mean, scale = fit_mvt_fixed_nu(
+            theta[idx], T_NU, T_FIT_MAX_ITER, T_FIT_TOL
+        )
+        self.t_scale, self.t_chol = chol_with_jitter(scale)
+        self.t_inv = np.linalg.inv(self.t_scale)
+        self.t_nu = T_NU
 
 
-def fit_mvstud(
-    data: np.ndarray, tolerance: float = 1e-6, max_iter: int = 100
-) -> tuple[np.ndarray, np.ndarray, float]:
-    """Fit a multivariate Student-t distribution to ``data`` (shape ``(n, dim)``)
-    with the EM algorithm. Returns the mean, scale matrix, and degrees of freedom.
+def fit_mvt_fixed_nu(
+    data: np.ndarray, nu: float, max_iter: int, tol: float
+) -> tuple[np.ndarray, np.ndarray]:
+    """EM fit of the location and scale matrix of a multivariate Student-t with
+    ``nu`` degrees of freedom.
+
+    The fit starts from the median and the sample covariance (with a small diagonal
+    inflation) and stops after ``max_iter`` iterations, or once the relative change
+    of the scale matrix (Frobenius norm) and the change of the location (in units of
+    the scale matrix) are both below ``tol``.
+
+    :param data: Points, shape ``(n, dim)``
+    :type data: np.ndarray
+    :param nu: Degrees of freedom (fixed)
+    :type nu: float
+    :param max_iter: Maximum number of EM iterations
+    :type max_iter: int
+    :param tol: Convergence tolerance
+    :type tol: float
+
+    :raises ValueError: If ``data`` is not a 2-D array of finite values
+
+    :return: Location, and scale matrix
+    :rtype: tuple[np.ndarray, np.ndarray]
     """
+    data = np.asarray(data, dtype=float)
+    if data.ndim != 2:
+        raise ValueError(f"data must be a 2-D array (n, dim), got shape {data.shape}")
+    if not np.all(np.isfinite(data)):
+        raise ValueError("data contains non-finite values")
+    n, dim = data.shape
 
-    def opt_nu(delta_iobs):
-        def func0(nu):
-            w_iobs = (nu + dim) / (nu + delta_iobs)
-            return (
-                -special.psi(nu / 2)
-                + np.log(nu / 2)
-                + np.sum(np.log(w_iobs)) / n
-                - np.sum(w_iobs) / n
-                + 1
-                + special.psi((nu + dim) / 2)
-                - np.log((nu + dim) / 2)
-            )
+    mu = np.median(data, 0)
+    S = np.cov(data.T) * (n - 1) / n + np.diag(np.var(data, 0)) / n
+    for _ in range(max_iter):
+        # E-step: weights of the points from the current location and scale
+        diff = data - mu
+        delta = np.sum(diff * np.linalg.solve(S, diff.T).T, 1)
+        w = (nu + dim) / (nu + delta)
+        # M-step: new location, then the scale matrix around it
+        mu_new = (w @ data) / np.sum(w)
+        diff = data - mu_new
+        S_new = (w[:, None] * diff).T @ diff / n
 
-        if func0(1e300) >= 0:
-            return np.inf
-        return optimize.bisect(func0, 1e-300, 1e300)
+        d_mu = mu_new - mu
+        d_mu = np.sqrt(d_mu @ np.linalg.solve(S_new, d_mu))
+        d_S = np.linalg.norm(S_new - S) / np.linalg.norm(S)
+        mu, S = mu_new, S_new
+        if d_mu < tol and d_S < tol:
+            break
+    return mu, S
 
-    data = data.T
-    dim, n = data.shape
-    mu = np.array([np.median(data, 1)]).T
-    Sigma = np.cov(data) * (n - 1) / n + (1 / n) * np.diag(np.var(data, axis=1))
-    nu = 20
 
-    last_nu = 0
-    i = 0
-    while np.abs(last_nu - nu) > tolerance and i < max_iter:
-        i += 1
-        diffs = data - mu
-        delta_iobs = np.sum(diffs * np.linalg.solve(Sigma, diffs), 0)
+def chol_with_jitter(
+    matrix: np.ndarray, n_tries: int = 5
+) -> tuple[np.ndarray, np.ndarray]:
+    """Cholesky factor of a symmetric matrix. If the factorization fails, a diagonal
+    jitter is added, starting at ``1e-10 * trace / dim`` and growing by a factor of
+    10 at each of up to ``n_tries`` tries.
 
-        last_nu = nu
-        nu = opt_nu(delta_iobs)
-        if nu == np.inf:
-            return mu.T[0], Sigma, nu
+    :param matrix: Symmetric matrix
+    :type matrix: np.ndarray
+    :param n_tries: Maximum number of jittered tries
+    :type n_tries: int
 
-        w_iobs = (nu + dim) / (nu + delta_iobs)
-        Sigma = np.dot(w_iobs * diffs, diffs.T) / n
+    :raises np.linalg.LinAlgError: If the matrix is not positive definite after the
+        last try
 
-        mu = np.sum(w_iobs * data, 1) / sum(w_iobs)
-        mu = np.array([mu]).T
-
-    return mu.T[0], Sigma, nu
+    :return: The matrix that was factorized (with the jitter, if any), and its
+        lower Cholesky factor
+    :rtype: tuple[np.ndarray, np.ndarray]
+    """
+    try:
+        return matrix, np.linalg.cholesky(matrix)
+    except np.linalg.LinAlgError:
+        pass
+    dim = len(matrix)
+    jitter = 1e-10 * max(abs(float(np.trace(matrix))) / dim, 1e-300)
+    for _ in range(n_tries):
+        m_jit = matrix + jitter * np.eye(dim)
+        try:
+            return m_jit, np.linalg.cholesky(m_jit)
+        except np.linalg.LinAlgError:
+            jitter *= 10.0
+    raise np.linalg.LinAlgError(
+        f"Scale matrix not positive definite after {n_tries} jittered tries"
+    )
 
 
 def _min_steps(accept: float, target: float) -> int:

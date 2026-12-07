@@ -15,16 +15,17 @@ prior to the posterior by slowly increasing the weight given to the likelihood, 
 persistent sampling (`Karamanis & Seljak 2025`_): the particles of all the iterations
 are combined with importance weights. The implementation is adapted from the
 `pocoMC`_ package (`Karamanis et al. 2022a`_, `2022b`_), keeping only the parts used
-here: bounded priors, persistent sampling, and t-preconditioned Crank-Nicolson
-(t-pCN) MCMC moves, whose proposals use a Student-t distribution fitted to the
-particles in each iteration. The normalizing flow of pocoMC, i.e.: the
-preconditioning of Preconditioned Monte Carlo, is not included (on a CPU it is slow to
-train, and it gave the same results for this problem), so this is not Preconditioned
-Monte Carlo but the SMC sampler that pocoMC runs with ``precondition=False``, with two
-changes that keep the posterior from resting on a few points copied many times: a
-minimum number of MCMC steps in each iteration (see :ref:`sampler_moves`), and a
-stopping rule that counts only distinct points (see :ref:`sampler_stop`). No extra
-packages are required.
+here: bounded priors, persistent sampling, and MCMC moves whose proposals use a
+Student-t distribution fitted to the particles in each iteration. The normalizing flow
+of pocoMC, i.e.: the preconditioning of Preconditioned Monte Carlo, is not included (on
+a CPU it is slow to train, and it gave the same results for this problem), so this is
+not Preconditioned Monte Carlo but the SMC sampler that pocoMC runs with
+``precondition=False``, with three changes: a different MCMC proposal, which fixes a
+bug of pocoMC's Student-t fit and explores separate modes better, and two changes that
+keep the posterior from resting on a few points copied many times: a minimum number of
+MCMC steps in each iteration (see :ref:`sampler_moves` for both), and a stopping rule
+that counts only distinct points (see :ref:`sampler_stop`). No extra packages are
+required.
 
 The likelihood is fixed: it is the one the sampler was tested with (the
 ``temperature="auto"`` rule was calibrated with a previous version of its binning, see
@@ -76,7 +77,8 @@ number of MCMC steps and the stopping rule were selected with fits of 50 random 
 clusters: compared with an integer binning (one bin per star) and with the MCMC move
 and the stopping rule of pocoMC, they take about 1.25 times the total run time, and
 every run has at least ~250 distinct posterior points, against a median of ~120 (and
-as few as 8) before.
+as few as 8) before. These tests used pocoMC's MCMC proposal; the current one (see
+:ref:`sampler_moves`) takes about 0.8 times its run time.
 
 The sampler inherits the ``seed`` of the ``synthcl`` object, which also fixes the
 random sampling of its synthetic clusters, so setting that seed is enough to make the
@@ -217,9 +219,39 @@ MCMC move
 ---------
 
 In each iteration the sampler resamples ``n_active`` particles and moves them with
-t-preconditioned Crank-Nicolson MCMC steps. As in pocoMC, the particles are moved until
-their mean log-posterior stops increasing, adapting the step size towards an
-acceptance rate of 0.234 along the way. Unlike pocoMC, the move does not end before a
+MCMC steps whose proposals use a Student-t distribution (3 degrees of freedom) fitted
+to the particles, with location ``mu`` and scale matrix ``S`` (in the unbounded space
+of the probit transform of the priors). At each step each particle makes,
+independently:
+
+- with probability 0.75, a preconditioned Crank-Nicolson (pCN) step: the proposal
+  ``mu + sqrt(1 - sigma^2) (u - mu) + sigma sqrt(s) L z`` (``u``: current point,
+  ``L L^T = S``, ``z`` standard normal, ``sigma`` the step size) is reversible with
+  respect to the normal distribution ``N(mu, s S)``, with a random scale
+  ``s ~ InvGamma(3/2, 3/2)`` drawn for each particle and step, so that the steps
+  follow the heavy tails of the Student-t
+- with probability 0.25, a small random-walk step ``u + 0.2 L z``, which moves
+  particles where the pCN steps are rejected: those steps are often close to
+  independent draws from the Student-t (``sigma`` near its maximum of 0.99), and a
+  particle in a narrow posterior mode can stay at the same point for many steps
+
+Each kind of step is a valid Metropolis-Hastings step for the posterior, and the choice
+between them does not depend on the current point, so the move is valid; the fitted
+Student-t only changes how efficiently the posterior is explored.
+
+pocoMC uses t-preconditioned Crank-Nicolson (t-pCN) steps instead, with a scale ``s``
+that depends on the position of each particle and with the degrees of freedom fitted
+too. Its fit always returns infinite degrees of freedom (a numerical bug), so all its
+steps are Gaussian pCN steps. On 250 UCC clusters, the current move gives the same
+posteriors with 0.76 times the likelihood calls and fewer copies of stuck points
+(the most repeated point has a median of 6 copies, against 14), and finds separate
+posterior modes more often: e.g. the young, better fitting solution of Kronberger 25
+is found with 8 of 8 seeds, against 4 of 8. Fixing the degrees of freedom to 3 in
+pocoMC's t-pCN steps made a few percent of the fits much slower, with particles stuck
+for many iterations.
+
+As in pocoMC, the particles are moved until their mean log-posterior stops increasing,
+adapting the step size towards an acceptance rate of 0.234 along the way. Unlike pocoMC, the move does not end before a
 minimum number of steps, set from the mean acceptance rate of the steps so far so that
 a particle with that rate has a 5% probability of never being moved.
 
