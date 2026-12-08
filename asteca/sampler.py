@@ -143,6 +143,9 @@ class Sampler:
         # Best solution found during the run (largest log-likelihood)
         self.best_lnl = -np.inf
         self.best_params = {}
+        # Goodness of fit of the posterior medians, set by run()
+        self.D = np.nan
+        self.D_std = np.nan
         # Number of log-likelihood evaluations, and of those whose synthetic cluster
         # does not overlap the observed one, used by summary()
         self._n_lnl = 0
@@ -315,6 +318,16 @@ class Sampler:
         the ``synthcl`` object (see :py:attr:`asteca.Synthetic.DR_distribution`) at
         the time of the first call, stored in the ``DR_distribution`` attribute.
 
+        At the end of the run, the goodness of fit of the synthetic cluster generated
+        with the posterior medians (those of :py:meth:`summary`) is computed with
+        :py:meth:`asteca.Synthetic.cmd_overlap` (default kernel widths), and stored
+        in the ``D`` and ``D_std`` attributes (also returned by :py:meth:`summary`).
+        :py:meth:`asteca.Synthetic.cmd_overlap` warns if the fit is poor (see
+        :ref:`cmd_overlap`). Both values are ``nan`` (with a warning) if they can not
+        be computed: the ``synthcl`` object was calibrated again after this
+        :py:class:`Sampler` was created, or the observed or synthetic cluster has
+        fewer than ``10`` stars.
+
         :param n_total: Effective sample size of the distinct posterior samples
             required to stop the run
         :type n_total: int
@@ -401,7 +414,51 @@ class Sampler:
                     + "distinct samples than requested: call run() again to continue "
                     + "the run"
                 )
+
+        # Goodness of fit of the posterior medians, see Synthetic.cmd_overlap()
+        self.D, self.D_std = self._cmd_overlap()
+        if np.isfinite(self.D):
+            self._print(f"CMD overlap D  : {self.D:.3f} (D_std={self.D_std:.3f})", 1)
         self._print("Sampler run completed")
+
+    def _cmd_overlap(self) -> tuple[float, float]:
+        """CMD overlap ``(D, D_std)`` of the synthetic cluster generated with the
+        posterior medians (the same values as the ``median`` of :py:meth:`summary`),
+        see :py:meth:`asteca.Synthetic.cmd_overlap`
+
+        :return: ``(D, D_std)``, or ``(nan, nan)`` (with a warning) if the ``synthcl``
+            object was calibrated again after this object was created, or if
+            :py:meth:`asteca.Synthetic.cmd_overlap` can not compute them
+        :rtype: tuple[float, float]
+        """
+        from .modules.warn import warn
+
+        # The observed cluster and the synthetic clusters must be those of the fit
+        if (
+            self.synthcl._obs is not self._obs
+            or self.synthcl._engine is not self._engine
+        ):
+            warn(
+                "The 'synthcl' object was calibrated again after this Sampler was "
+                + "created: the CMD overlap D of the posterior medians is not "
+                + "computed (nan)"
+            )
+            return np.nan, np.nan
+
+        samples, weights = self.posterior()
+        median = np.percentile(
+            samples, 50, axis=0, weights=weights, method="inverted_cdf"
+        )
+        try:
+            D, D_std = self.synthcl.cmd_overlap(
+                dict(zip(self.names, map(float, median)))
+            )
+        except ValueError as err:
+            warn(
+                f"The CMD overlap D of the posterior medians is not computed (nan): {err}"
+            )
+            return np.nan, np.nan
+        return float(D), float(D_std)
 
     def posterior(self, resample: bool = False) -> tuple[np.ndarray, np.ndarray]:
         """Posterior samples, after :py:meth:`run`.
@@ -507,6 +564,11 @@ class Sampler:
           :ref:`plr`) instead of a likelihood. A large fraction means that much of
           the prior volume can not reproduce the observed cluster: the run spends
           evaluations there, and narrower priors make it faster.
+        - ``D, D_std``: goodness of fit of the synthetic cluster generated with the
+          posterior medians, and its expected chance fluctuation for a correct model
+          (see :ref:`cmd_overlap`). Computed once at the end of :py:meth:`run` (the
+          ``D`` and ``D_std`` attributes), not by this method. ``D<=0.25`` is a
+          reasonable general threshold for a good fit.
 
         :raises ValueError: If the sampler has not been run
 
@@ -516,7 +578,7 @@ class Sampler:
             the keys ``median, mean, mode, std, p16, p84`` of the mean extinction, and
             the key
             ``diagnostics``, a dictionary with the keys ``ess, ess_unique, accept,
-            steps, no_overlap_frac``
+            steps, no_overlap_frac, D, D_std``
         :rtype: dict[str, dict[str, float]]
         """
         from .modules import posterior_stats as ps
@@ -560,5 +622,7 @@ class Sampler:
             "accept": float(self._smc.current["accept"]),
             "steps": float(self._smc.current["steps"]),
             "no_overlap_frac": self._n_lnl_no_overlap / max(self._n_lnl, 1),
+            "D": self.D,
+            "D_std": self.D_std,
         }
         return summ
