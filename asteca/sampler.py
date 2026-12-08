@@ -301,7 +301,10 @@ class Sampler:
         ``40`` iterations with the particles sampling the posterior are run per call
         (including the one where they first reach it); a warning is issued if
         ``n_total`` is not reached within them. Calling this method again
-        with a larger ``n_total`` continues the run.
+        with a larger ``n_total`` continues the run. At most ``200`` iterations
+        before the particles sample the posterior are run per call (a normal fit
+        takes ~15-25), with a warning if they do not reach it; calling this method
+        again continues the run.
 
         If ``max_time`` is given, the run also ends once that many seconds have
         elapsed, and the ``timed_out`` attribute is set to ``True`` (``False``
@@ -384,16 +387,26 @@ class Sampler:
             self._print(f"ESS            : {effective_sample_size(weights):.0f}", 1)
         self._print(f"Best distance  : {self.best_dist:.3f}", 1)
         if self._smc.capped:
-            from .modules.smc import DISTINCT_MAX_ITERS
+            from .modules.smc import ANNEAL_MAX_ITERS, DISTINCT_MAX_ITERS
             from .modules.warn import warn
 
-            warn(
-                "The ESS of the distinct posterior samples "
-                + f"({self._smc.distinct_ess():.0f}) did not reach n_total={n_total} "
-                + f"after {DISTINCT_MAX_ITERS} iterations at the posterior: the "
-                + "particles are rarely moved to new points. The statistics rest on "
-                + "fewer distinct samples than requested"
-            )
+            beta = float(self._smc.current["beta"])
+            if 1.0 - beta >= 1e-4:
+                warn(
+                    f"The run reached the limit of {ANNEAL_MAX_ITERS} iterations "
+                    + "before the particles sampled the posterior (inverse "
+                    + f"temperature {beta:.4f} < 1). The posterior samples are "
+                    + "reweighted from a tempered distribution and can be strongly "
+                    + "biased: call run() again to continue the run"
+                )
+            else:
+                warn(
+                    "The ESS of the distinct posterior samples "
+                    + f"({self._smc.distinct_ess():.0f}) did not reach "
+                    + f"n_total={n_total} after {DISTINCT_MAX_ITERS} iterations at "
+                    + "the posterior: the particles are rarely moved to new points. "
+                    + "The statistics rest on fewer distinct samples than requested"
+                )
         if self.timed_out:
             from .modules.warn import warn
 

@@ -67,7 +67,9 @@ Changes with respect to pocoMC's algorithm:
   the weights of identical points (i.e.: of the distinct points), is at least
   ``n_total``, with at most :py:data:`DISTINCT_MAX_ITERS` iterations at ``beta=1``
   per call to :py:meth:`PersistentSMC.run`. pocoMC uses the ESS of the weights, which
-  counts copies of the same point as independent samples. Optionally, the run also
+  counts copies of the same point as independent samples. At most
+  :py:data:`ANNEAL_MAX_ITERS` iterations with ``beta < 1`` are run per call (pocoMC
+  has no limit); reaching either limit sets ``capped``. Optionally, the run also
   ends at the first iteration boundary after a maximum wall-clock time.
 
 Changes with respect to pocoMC's code, which do not change ASteCA's results:
@@ -92,8 +94,12 @@ Changes with respect to pocoMC's code, which do not change ASteCA's results:
   zero on most of the prior, too few draws may fall where it is not: an error is
   raised if the next inverse temperature cannot reach the target ESS and no more
   than ``n_dim`` distinct samples have a finite log-likelihood (the Student-t fit
-  would be degenerate). ASteCA's likelihood is always finite, so this never happens
-  in its fits.
+  would be degenerate). With more of them the run continues, and the iterations
+  whose bisection could not reach the target ESS are counted in ``n_ess_jumps``. In
+  that case the evidence is unreliable (it rests on the few prior draws with a
+  non-zero likelihood), the dynamic target ESS can grow by orders of magnitude, and
+  regions of non-zero likelihood where no prior draw fell may never be found.
+  ASteCA's likelihood is always finite, so this never happens in its fits.
 - Guards against inputs that pocoMC does not handle (they are never triggered in
   ASteCA's fits, where :py:class:`asteca.Sampler` maps non-finite log-likelihoods to
   ``-inf``): a log-likelihood with a shape other than ``(n,)`` or with NaN or
@@ -106,7 +112,21 @@ Changes with respect to pocoMC's code, which do not change ASteCA's results:
   ``abs()``, and the bisection of the next inverse temperature stops after
   :py:data:`BISECT_MAX_ITER` iterations (it only fails to converge if the ESS jumps
   as a function of beta, i.e. with zero likelihoods, see above). The stored
-  particle history is read-only.
+  particle history and the weights are read-only, the callback receives a copy of
+  the dictionary of the current particles (changing it does not change the
+  sampler's state), and ``n_active > n_dim``, ``n_effective >= 1`` and
+  ``n_total >= 1`` are checked.
+
+Not changed: in the inverse probit transform (:py:meth:`Reparameterize.inverse`),
+``erf`` rounds to exactly ``+/-1`` beyond ~8.2 (upper side) and ~8.4 (lower side)
+standard deviations of the scaled prior samples, so such points map exactly onto the
+prior limits while the log-Jacobian keeps its analytic value. This is left as it is:
+there the log-Jacobian is below ``-34``, so with a uniform prior the density of the
+target in the transformed space is ``~e^-34`` of its value at the center, and a
+proposal there is only accepted if the log-likelihood grows by ~34 within the last
+few tenths of a standard deviation, which ASteCA's likelihood does not do. A point on
+a prior limit is also valid (finite prior density and likelihood), and
+``scipy.special.ndtr`` saturates at the same values, so it would not help.
 
 Validation: each MCMC step is a valid Metropolis-Hastings kernel, but the moves are
 adapted from averages over the walkers (the Student-t fit, the step size, the
@@ -159,6 +179,9 @@ UNMOVED_TARGET = 0.05
 # Maximum number of iterations at beta=1 per call to run(), while the ESS of the
 # distinct points is below n_total
 DISTINCT_MAX_ITERS = 40
+# Maximum number of iterations with beta < 1 per call to run(). ASteCA's fits take
+# ~15-25 (a sparse support of the likelihood can take ~50, see the module's docstring)
+ANNEAL_MAX_ITERS = 200
 # Keys of the arrays of the moved walkers
 _STATE_KEYS = ("u", "x", "logdetj", "logl", "logp")
 # MCMC move (see the module's docstring): degrees of freedom of the Student-t fitted to
@@ -198,8 +221,9 @@ class PersistentSMC:
     :param dynamic: Adjust the target ESS based on the number of unique particles
     :type dynamic: bool
     :param callback: Function called at the end of each iteration with the dictionary
-        of the current particles (used to print the progress). Its arrays are the
-        ones stored in the particle history, and are read-only. After the
+        of the current particles (used to print the progress). It receives a copy of
+        the dictionary, whose arrays are those stored in the particle history and
+        are read-only. After the
         warm-up, ``weights`` are those of the weighted particles of all the
         iterations before the resampling, not of the resampled ``x``
     :type callback: Callable[[dict], None] | None
@@ -235,6 +259,19 @@ class PersistentSMC:
 
         self.n_active = int(n_active)
         self.n_effective = int(n_effective)
+        # The Student-t fit needs more points than dimensions
+        if self.n_active <= self.n_dim:
+            raise ValueError(
+                f"n_active ({self.n_active}) must be larger than the number of "
+                f"parameters ({self.n_dim})"
+            )
+        if self.n_effective < 1:
+            raise ValueError(f"n_effective must be >= 1, got {self.n_effective}")
+        # Number of iterations whose bisection did not reach the target ESS (only
+        # with zero likelihoods, see _reweight())
+        self.n_ess_jumps = 0
+        # Number of iterations with beta < 1 in the current call to run()
+        self._n_anneal_call = 0
         # Number of MCMC steps after the logP plateau, and maximum number of steps.
         # pocoMC uses n_dim // 2, which is 0 for a single parameter: every move would
         # then end after one step, and the minimum number of steps would never apply
@@ -294,8 +331,17 @@ class PersistentSMC:
         boundary after that time has elapsed since the start of this call (the warm-up
         and the iteration in progress are completed), with ``timed_out`` set. Calling
         it again continues the run, with a new time budget.
+
+        At most :py:data:`ANNEAL_MAX_ITERS` iterations with ``beta < 1`` and
+        :py:data:`DISTINCT_MAX_ITERS` at ``beta=1`` are run per call; reaching either
+        limit ends the run with ``capped`` set.
+
+        :raises ValueError: If ``n_total < 1``
         """
+        if int(n_total) < 1:
+            raise ValueError(f"n_total must be >= 1, got {n_total}")
         self.n_total = int(n_total)
+        self._n_anneal_call = 0
         self._n_b1_start = self._n_iters_beta1()
         self.capped = False
         self.timed_out = False
@@ -310,8 +356,10 @@ class PersistentSMC:
             self._resample()
             self._mutate()
             self.particles.update(self.current)
+            if 1.0 - self.current["beta"] >= 1e-4:
+                self._n_anneal_call += 1
             if self.callback is not None:
-                self.callback(self.current)
+                self.callback(dict(self.current))
 
         _, self.logz = self.particles.compute_logw_and_logz(1.0)
 
@@ -352,7 +400,7 @@ class PersistentSMC:
             }
             self.particles.update(self.current)
             if self.callback is not None:
-                self.callback(self.current)
+                self.callback(dict(self.current))
             self.t += 1
 
         if not any_finite:
@@ -363,6 +411,10 @@ class PersistentSMC:
         """True while the termination criterion is not satisfied and the deadline (if
         any) has not been reached"""
         if 1.0 - self.current["beta"] >= 1e-4:
+            if self._n_anneal_call >= ANNEAL_MAX_ITERS:
+                # The particles did not reach beta=1 within the limit
+                self.capped = True
+                return False
             cont = True
         elif self.distinct_ess() >= self.n_total:
             return False
@@ -438,6 +490,7 @@ class PersistentSMC:
                 # Only possible if the ESS jumps as a function of beta: samples with
                 # a zero likelihood (logl = -inf) lose their weight at any beta > 0
                 self._check_n_finite()
+                self.n_ess_jumps += 1
             _, logz = self.particles.compute_logw_and_logz(beta)
 
         logw, _ = self.particles.compute_logw_and_logz(beta)
@@ -457,6 +510,7 @@ class PersistentSMC:
                 )
 
         idx, weights = trim_weights(np.arange(len(weights)), weights)
+        weights.setflags(write=False)
         for key in ("u", "x", "logdetj", "logl", "logp"):
             self.current[key] = self.particles.get(key, flat=True)[idx]
         self.current["logz"] = logz
