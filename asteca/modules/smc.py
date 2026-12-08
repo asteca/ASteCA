@@ -113,9 +113,11 @@ Changes with respect to pocoMC's code, which do not change ASteCA's results:
   :py:data:`BISECT_MAX_ITER` iterations (it only fails to converge if the ESS jumps
   as a function of beta, i.e. with zero likelihoods, see above). The stored
   particle history and the weights are read-only, the callback receives a copy of
-  the dictionary of the current particles (changing it does not change the
-  sampler's state), and ``n_active > n_dim``, ``n_effective >= 1`` and
-  ``n_total >= 1`` are checked.
+  the current particles (dictionary and arrays: changing them does not change the
+  sampler's state), ``n_active > n_dim``, ``n_effective >= 1`` and ``n_total >= 1``
+  must be whole numbers, ``max_time`` must be ``None`` or a number ``> 0`` (a NaN
+  would disable it), and the dynamic target ESS is never below ``1`` (pocoMC's
+  can reach ``0``, which makes the bisection jump to ``beta=1``).
 
 Not changed: in the inverse probit transform (:py:meth:`Reparameterize.inverse`),
 ``erf`` rounds to exactly ``+/-1`` beyond ~8.2 (upper side) and ~8.4 (lower side)
@@ -222,8 +224,8 @@ class PersistentSMC:
     :type dynamic: bool
     :param callback: Function called at the end of each iteration with the dictionary
         of the current particles (used to print the progress). It receives a copy of
-        the dictionary, whose arrays are those stored in the particle history and
-        are read-only. After the
+        the dictionary and of its arrays, so it can not change the state of the
+        sampler. After the
         warm-up, ``weights`` are those of the weighted particles of all the
         iterations before the resampling, not of the resampled ``x``
     :type callback: Callable[[dict], None] | None
@@ -257,16 +259,14 @@ class PersistentSMC:
         self.low, self.high = self.bounds.T
         self.n_dim = len(self.bounds)
 
-        self.n_active = int(n_active)
-        self.n_effective = int(n_effective)
+        self.n_active = _as_count("n_active", n_active, 1)
+        self.n_effective = _as_count("n_effective", n_effective, 1)
         # The Student-t fit needs more points than dimensions
         if self.n_active <= self.n_dim:
             raise ValueError(
                 f"n_active ({self.n_active}) must be larger than the number of "
                 f"parameters ({self.n_dim})"
             )
-        if self.n_effective < 1:
-            raise ValueError(f"n_effective must be >= 1, got {self.n_effective}")
         # Number of iterations whose bisection did not reach the target ESS (only
         # with zero likelihoods, see _reweight())
         self.n_ess_jumps = 0
@@ -336,11 +336,18 @@ class PersistentSMC:
         :py:data:`DISTINCT_MAX_ITERS` at ``beta=1`` are run per call; reaching either
         limit ends the run with ``capped`` set.
 
-        :raises ValueError: If ``n_total < 1``
+        :raises ValueError: If ``n_total`` is not a whole number >= 1, or
+            ``max_time`` is not ``None`` or a number > 0
         """
-        if int(n_total) < 1:
-            raise ValueError(f"n_total must be >= 1, got {n_total}")
-        self.n_total = int(n_total)
+        self.n_total = _as_count("n_total", n_total, 1)
+        if max_time is not None:
+            if isinstance(max_time, bool) or not isinstance(
+                max_time, (int, float, np.integer, np.floating)
+            ):
+                raise ValueError(f"max_time must be None or a number, got {max_time!r}")
+            # Also rejects NaN, which would disable the time limit
+            if not max_time > 0:
+                raise ValueError(f"max_time must be > 0, got {max_time}")
         self._n_anneal_call = 0
         self._n_b1_start = self._n_iters_beta1()
         self.capped = False
@@ -358,8 +365,7 @@ class PersistentSMC:
             self.particles.update(self.current)
             if 1.0 - self.current["beta"] >= 1e-4:
                 self._n_anneal_call += 1
-            if self.callback is not None:
-                self.callback(dict(self.current))
+            self._callback()
 
         _, self.logz = self.particles.compute_logw_and_logz(1.0)
 
@@ -399,13 +405,23 @@ class PersistentSMC:
                 "logz": 0.0,
             }
             self.particles.update(self.current)
-            if self.callback is not None:
-                self.callback(dict(self.current))
+            self._callback()
             self.t += 1
 
         if not any_finite:
             raise ValueError("The log-likelihood is -inf at all the prior samples")
         self.warmup = False
+
+    def _callback(self) -> None:
+        """Call the callback (if any) with a copy of the current particles, so that
+        it can not change the state of the sampler"""
+        if self.callback is not None:
+            self.callback(
+                {
+                    k: v.copy() if isinstance(v, np.ndarray) else v
+                    for k, v in self.current.items()
+                }
+            )
 
     def _should_continue(self) -> bool:
         """True while the termination criterion is not satisfied and the deadline (if
@@ -500,13 +516,15 @@ class PersistentSMC:
         if self.dynamic:
             # Adjust the target ESS based on the expected number of unique particles
             n_unique_active = unique_sample_size(weights, k=self.n_active)
+            # Never below 1: pocoMC's update can reach 0, and the bisection then
+            # jumps to beta=1
             if n_unique_active < self.n_active * (0.95 * self.dynamic_ratio):
-                self.n_effective = int(
-                    self.n_active / n_unique_active * self.n_effective
+                self.n_effective = max(
+                    1, int(self.n_active / n_unique_active * self.n_effective)
                 )
             elif n_unique_active > self.n_active * min(1.05 * self.dynamic_ratio, 1.0):
-                self.n_effective = int(
-                    n_unique_active / self.n_active * self.n_effective
+                self.n_effective = max(
+                    1, int(n_unique_active / self.n_active * self.n_effective)
                 )
 
         idx, weights = trim_weights(np.arange(len(weights)), weights)
@@ -1006,6 +1024,22 @@ def chol_with_jitter(
     raise np.linalg.LinAlgError(
         f"Scale matrix not positive definite after {n_tries} jittered tries"
     )
+
+
+def _as_count(name: str, value, minimum: int) -> int:
+    """Return ``value`` as an ``int`` after checking that it is a whole number (an
+    integer, or a float with no fractional part; not a bool) of at least ``minimum``
+
+    :raises ValueError: If it is not
+    """
+    is_number = not isinstance(value, (bool, np.bool_)) and isinstance(
+        value, (int, float, np.integer, np.floating)
+    )
+    if not (is_number and np.isfinite(value) and float(value).is_integer()):
+        raise ValueError(f"{name} must be a whole number, got {value!r}")
+    if int(value) < minimum:
+        raise ValueError(f"{name} must be >= {minimum}, got {value!r}")
+    return int(value)
 
 
 def _check_logl(logl: np.ndarray, n: int) -> np.ndarray:

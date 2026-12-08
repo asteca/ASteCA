@@ -117,8 +117,10 @@ class Sampler:
         # Differential reddening model of the synthetic clusters, set by the first
         # call to run()
         self.DR_distribution: str | None = None
-        self.n_effective = int(n_effective)
-        self.n_active = int(n_active)
+        from .modules.smc import _as_count
+
+        self.n_effective = _as_count("n_effective", n_effective, 1)
+        self.n_active = _as_count("n_active", n_active, 1)
         self.n_threads = n_threads
         # The seed is inherited from the Synthetic object
         self.seed = int(synthcl.seed)
@@ -339,9 +341,13 @@ class Sampler:
         :type max_time: float | None
 
         :raises ValueError: If the run is continued after changing the differential
-            reddening model of the ``synthcl`` object, or if ``max_time`` is not
-            ``None`` or a positive number
+            reddening model of the ``synthcl`` object, if ``n_total`` is not a whole
+            number of at least ``1``, or if ``max_time`` is not ``None`` or a positive
+            number
         """
+        from .modules.smc import _as_count
+
+        n_total = _as_count("n_total", n_total, 1)
         if max_time is not None:
             if isinstance(max_time, bool) or not isinstance(
                 max_time, (int, float, np.integer, np.floating)
@@ -427,6 +433,16 @@ class Sampler:
                     + "distinct samples than requested: call run() again to continue "
                     + "the run"
                 )
+        if self._smc.n_ess_jumps > 0:
+            from .modules.warn import warn
+
+            warn(
+                "The likelihood is zero (synthetic clusters that could not be "
+                + "generated) on most of the prior: "
+                + f"{self._smc.n_ess_jumps} iteration(s) could not reach the target "
+                + "ESS. The evidence is unreliable and parts of the posterior may be "
+                + "missing"
+            )
 
         # Goodness of fit of the posterior medians, see Synthetic.cmd_overlap()
         self.D, self.D_std = self._cmd_overlap()
