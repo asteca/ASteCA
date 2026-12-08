@@ -835,7 +835,12 @@ class Particles:
         beta = self.get("beta")
 
         A = _tempered_logl(logl, beta_final)
-        b = _tempered_logl(logl[None, :, :], beta[:, None, None]) - logz[:, None, None]
+        # _tempered_logl(logl[None], beta[:, None, None]), with the beta == 0
+        # iterations zeroed by rows (faster than a masked pass over the whole array)
+        with np.errstate(invalid="ignore"):
+            b = logl[None, :, :] * beta[:, None, None]
+        b[beta == 0] = 0.0
+        b -= logz[:, None, None]
         B = np.logaddexp.reduce(b, axis=0) - np.log(len(beta))
         logw = np.concatenate(A - B)
         logz_new = np.logaddexp.reduce(logw) - np.log(len(logw))
@@ -956,7 +961,15 @@ def fit_mvt_fixed_nu(
         # M-step: new location, then the scale matrix around it
         mu_new = (w @ data) / np.sum(w)
         diff = data - mu_new
-        S_new = chol_with_jitter((w[:, None] * diff).T @ diff / n)[0]
+        S_new = (w[:, None] * diff).T @ diff / n
+        # Same result as chol_with_jitter(S_new)[0], without its input checks (the
+        # data are finite and the product is symmetric up to rounding) unless the
+        # plain factorization fails. Symmetrizing a symmetric matrix is exact
+        S_new = 0.5 * (S_new + S_new.T)
+        try:
+            np.linalg.cholesky(S_new)
+        except np.linalg.LinAlgError:
+            S_new = chol_with_jitter(S_new)[0]
 
         d_mu = mu_new - mu
         d_mu = np.sqrt(d_mu @ np.linalg.solve(S_new, d_mu))
@@ -1062,8 +1075,15 @@ def _check_logl(logl: np.ndarray, n: int) -> np.ndarray:
 def _tempered_logl(logl: np.ndarray, beta) -> np.ndarray:
     """``beta * logl``, equal to ``0`` where ``beta == 0`` also for ``logl = -inf``
     (``L^0 = 1`` for a zero likelihood; ``0 * -inf`` would give NaN)"""
+    # Scalar beta (every call but the weights of compute_logw_and_logz): no mask
+    if np.ndim(beta) == 0:
+        if beta == 0:
+            return np.zeros_like(logl, dtype=float)
+        return logl * beta
     with np.errstate(invalid="ignore"):
-        return np.where(beta == 0, 0.0, logl * beta)
+        out = logl * beta
+    np.copyto(out, 0.0, where=np.equal(beta, 0))
+    return out
 
 
 def _min_steps(accept: float, target: float) -> int:
