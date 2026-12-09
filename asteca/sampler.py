@@ -493,7 +493,7 @@ class Sampler:
         """Posterior samples, after :py:meth:`run`.
 
         The samples of all the iterations are combined with importance weights
-        (persistent sampling), and those with negligible weights are discarded.
+        (persistent sampling); those with a zero weight are discarded.
 
         :param resample: If ``True``, return equally weighted samples (resampled
             with replacement according to their importance weights). The resampling
@@ -573,9 +573,8 @@ class Sampler:
           (summing their weights). The samples of all the iterations are kept, and
           resampling and rejected MCMC moves produce copies of the same point,
           which ``ess`` counts as independent. The run continues until this value
-          reaches the ``n_total`` value passed to :py:meth:`run` (it can end slightly
-          below it: the posterior samples discard those with negligible weights). A
-          value well below ``n_total`` means that the run reached the limit of
+          reaches the ``n_total`` value passed to :py:meth:`run`. A value well
+          below ``n_total`` means that the run reached the limit of
           iterations (with a warning): the posterior rests on few distinct points.
         - ``accept``: mean acceptance rate of the MCMC moves of the last iteration
           (the sampler adapts the moves towards ``~0.23``). Values close to ``0``

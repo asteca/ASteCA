@@ -16,7 +16,7 @@ proposals use a Student-t fitted to the particles in each iteration. The normali
 i.e.: the preconditioning that gives Preconditioned Monte Carlo (PMC) its name, the
 evidence estimation with the flow, the blobs, the checkpointing and the
 multiprocessing pools are not included. Hence this is not PMC but the Sequential
-Monte Carlo sampler that pocoMC runs with ``precondition=False``, with the three
+Monte Carlo sampler that pocoMC runs with ``precondition=False``, with the four
 changes below (and the same results otherwise).
 
 Changes with respect to pocoMC's algorithm:
@@ -47,14 +47,16 @@ Changes with respect to pocoMC's algorithm:
   choice between them does not depend on the state, so the move is valid; the
   fitted Student-t only changes its efficiency.
 - MCMC move: as in pocoMC, all the walkers are moved until their mean log-posterior
-  stops increasing, with the step size adapted along the way. Here that is the
-  tempered log-posterior ``beta * logl + logp``, the log-density (up to a constant),
-  in parameter space, of the distribution the moves sample; pocoMC monitors
-  ``logl + logp`` at all inverse temperatures. Both are the same at ``beta=1`` and
-  with uniform priors (constant ``logp``). The moves work in the transformed space,
-  where the density also has the log-Jacobian of the transform (``logdetj``), which
-  is not included: the plateau is a heuristic, and any of these quantities is
-  stationary once the walkers sample the target. The move does not end
+  stops increasing, with the step size adapted along the way. Here that is
+  ``beta * logl + logp + logdetj``, the log-density (up to a constant) of the
+  distribution the moves sample, in the transformed space where they work
+  (``logdetj`` is the log-Jacobian of the transform); pocoMC monitors ``logl + logp``
+  at all inverse temperatures, i.e. in parameter space and untempered. Without
+  ``beta`` the quantity is not that of the target for ``beta < 1``, and without
+  ``logdetj`` the move ended too early when the posterior is close to a prior limit,
+  where the Jacobian changes quickly: the walkers had not reached the target, which
+  biased the means towards the interior of the prior and the log-evidence low (by
+  ~0.1, see the validation below). The move does not end
   before a minimum number of steps, after which a walker with the mean acceptance rate
   of the steps so far would have stayed at its starting point with probability
   :py:data:`UNMOVED_TARGET`. With a rough likelihood the plateau is reached after a
@@ -71,11 +73,19 @@ Changes with respect to pocoMC's algorithm:
   :py:data:`ANNEAL_MAX_ITERS` iterations with ``beta < 1`` are run per call (pocoMC
   has no limit); reaching either limit sets ``capped``. Optionally, the run also
   ends at the first iteration boundary after a maximum wall-clock time.
+- Posterior: all the samples with a non-zero importance weight are returned
+  (:py:meth:`PersistentSMC.posterior`). pocoMC first discards those with the smallest
+  weights while keeping 99% of the ESS (:py:func:`trim_weights`): this drops 25-65% of
+  the samples but only ~0.5% of the weight, all of it in the tails, so the standard
+  deviations of the posterior came out 1-4% too small and the outer percentiles too
+  close to the median (see the validation below). The trimming is kept inside each
+  iteration, where it only selects the particles used for the Student-t fit and the
+  resampling.
 
 Changes with respect to pocoMC's code, which do not change ASteCA's results:
 
-- :py:func:`trim_weights` (discards the samples with negligible importance weights,
-  in each iteration and for the posterior) obtains the ESS of all the candidate
+- :py:func:`trim_weights` (discards the samples with negligible importance weights
+  in each iteration) obtains the ESS of all the candidate
   thresholds at once from the cumulative sums of the sorted weights, instead of
   computing them one at a time with a ``np.percentile()`` call over all the weights
   for each of the (up to 1000) candidates. The selected threshold is then checked
@@ -138,15 +148,32 @@ number of steps), so a move is not a fixed kernel. Beskos et al. (2016) prove th
 consistency (law of large numbers and central limit theorem, as the number of
 particles grows) of adaptive SMC whose kernel parameters and tempering are set from
 the particles; the number of steps set during the move is the same kind of
-population adaptation, but it is not covered by their assumptions. Numerically, the
-sampler (default settings, ``n_total=256``, 5 seeds each) was run on correlated
-Gaussian likelihoods inside wide uniform priors, whose posterior and evidence are
-known: 3-D with condition number 100 and 5-D with condition number 1000.
-The posterior means are within 0.11 standard deviations of the true ones, the
-standard deviations within 7.5%, the correlations within 0.11, and the log-evidence
-error is +0.06 +/- 0.14 (3-D) and +0.05 +/- 0.19 (5-D): no significant bias was found
-in these tests. They cover only Gaussian targets with uniform priors and 5 seeds per
-case, so they are evidence, not a proof.
+population adaptation, but it is not covered by their assumptions.
+
+The unit tests (``tests/test_smc_core.py``) check the probit transform and its
+log-Jacobian, that the MCMC step leaves exact tempered targets invariant (each
+proposal alone, ``beta < 1``, a non-uniform prior, a peak near a prior limit), and
+the persistent weights and evidence against a slow reference implementation; they
+fail if the Jacobian, the prior or the tempering is dropped from, or the pCN term is
+changed in, the acceptance ratio. ``helpers/bench_tnu/validate_smc.py`` runs the
+sampler (default settings, ``n_total=256``, 90 seeds) on nine problems whose
+posterior and evidence are known: Gaussians in 1 to 5 dimensions (correlation 0.9,
+condition number 1000, peaks one standard deviation from the prior limits), a
+Student-t likelihood, two separate modes, a truncated normal prior, and two stress
+cases with a zero likelihood on half and on 97.5% of the prior. Each is also run
+with a fixed number of MCMC steps per move, to isolate the adaptive number of steps.
+The mean errors of the means, standard deviations, correlations, quantiles and mode
+weights are below 0.03 posterior standard deviations (1% for the standard
+deviations), and 4 of the 369 values outside the stress cases differ from zero by
+more than 3 standard errors (~1 expected by chance). The log-evidence is unbiased
+with the fixed number of steps, and 0.01-0.05 low with the adaptive one (a
+significant difference only with all the problems combined), small next to its
+seed-to-seed scatter of 0.06-0.35. Before the two changes that came out of these tests
+(no trimming of the posterior, ``logdetj`` in the plateau test, see above), 24 of
+the values were flagged (30 seeds): standard deviations 1-4% low, and near a prior
+limit the means biased towards the interior and the log-evidence ~0.1 low. On 250
+UCC clusters the two changes do not change the results beyond the sampler noise,
+with the same number of likelihood calls. These are evidence, not a proof.
 
 References:
 
@@ -609,8 +636,9 @@ class PersistentSMC:
     ) -> tuple[int, float, float, int]:
         """Adaptive MCMC move of the walkers in ``state`` (updated in place): the
         step size is adapted towards an acceptance rate of 0.234 (with a floor of
-        :py:data:`SIGMA_MIN`), and the move ends once the mean tempered log-posterior
-        ``beta * logl + logp`` has not increased for long enough, or after
+        :py:data:`SIGMA_MIN`), and the move ends once the mean log-density of the
+        target in the transformed space, ``beta * logl + logp + logdetj``
+        (:py:func:`_plateau_stat`), has not increased for long enough, or after
         ``n_max_steps`` steps (pocoMC), but not before the minimum number of steps of
         :py:func:`_min_steps` for the mean acceptance rate of the steps so far (up to
         ``n_cap_steps`` steps).
@@ -630,7 +658,7 @@ class PersistentSMC:
         n_dim = state["x"].shape[1]
         n_calls = 0
         alpha_means = []
-        logp2_val = np.mean(_tempered_logl(state["logl"], beta) + state["logp"])
+        logp2_val = _plateau_stat(state, beta)
         cnt, i, plateau = 0, 0, False
         while True:
             i += 1
@@ -648,8 +676,9 @@ class PersistentSMC:
                 SIGMA_MIN,
             )
 
-            # Stop once the mean tempered logP has not increased for long enough
-            logp2_val_new = np.mean(_tempered_logl(state["logl"], beta) + state["logp"])
+            # Stop once the mean log-density of the target in the transformed space
+            # has not increased for long enough
+            logp2_val_new = _plateau_stat(state, beta)
             if logp2_val_new > logp2_val:
                 cnt = 0
                 logp2_val = logp2_val_new
@@ -757,7 +786,7 @@ class PersistentSMC:
         """Posterior samples from all the iterations (persistent sampling).
 
         :param resample: If ``True``, return equally weighted samples (multinomial
-            resampling of the trimmed importance weighted samples)
+            resampling of the importance weighted samples)
         :type resample: bool
         :param rng: Random number generator used for the resampling, separate from
             the one of the run so that resampling does not change a continued run.
@@ -773,8 +802,13 @@ class PersistentSMC:
         samples = self.particles.get("x", flat=True)
         logl = self.particles.get("logl", flat=True)
         logw, _ = self.particles.compute_logw_and_logz(1.0)
-        idx, weights = trim_weights(np.arange(len(samples)), np.exp(logw))
-        samples, logl = samples[idx], logl[idx]
+        # All the samples with a non-zero weight, without trim_weights(): the
+        # samples with the smallest weights are in the tails, and discarding them
+        # makes the posterior narrower (see the validation in the module docstring)
+        weights = np.exp(logw)
+        keep = weights > 0.0
+        samples, logl, weights = samples[keep], logl[keep], weights[keep]
+        weights /= np.sum(weights)
 
         if resample:
             if rng is None:
@@ -1103,6 +1137,15 @@ def _tempered_logl(logl: np.ndarray, beta) -> np.ndarray:
         out = logl * beta
     np.copyto(out, 0.0, where=np.equal(beta, 0))
     return out
+
+
+def _plateau_stat(state: dict, beta: float) -> float:
+    """Mean over the walkers of the log-density (up to a constant) of the tempered
+    target in the transformed space, ``beta * logl + logp + logdetj``, which the
+    plateau test of :py:meth:`PersistentSMC._move_adaptive` monitors"""
+    return float(
+        np.mean(_tempered_logl(state["logl"], beta) + state["logp"] + state["logdetj"])
+    )
 
 
 def _min_steps(accept: float, target: float) -> int:
