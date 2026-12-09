@@ -107,7 +107,9 @@ Changes with respect to pocoMC's code, which do not change ASteCA's results:
   requires more points than dimensions and adds a diagonal jitter to a singular
   scale matrix inside its EM iterations, the Cholesky factorization rejects
   non-symmetric or non-finite input and non-finite output (and averages the matrix
-  with its transpose, removing rounding asymmetries), the step size of the pCN steps has a floor
+  with its transpose, removing rounding asymmetries) and adds the jitter also to a
+  matrix with a condition number above ``1 / EIG_RATIO_MIN`` (e.g.: collinear
+  points), systematic resampling never selects a zero-weight sample, the step size of the pCN steps has a floor
   (:py:data:`SIGMA_MIN`) instead of pocoMC's reflection of negative values with
   ``abs()``, and the bisection of the next inverse temperature stops after
   :py:data:`BISECT_MAX_ITER` iterations (it only fails to converge if the ESS jumps
@@ -199,6 +201,10 @@ LOCAL_SCALE = 0.2
 SIGMA_MIN = 1e-3
 # Maximum number of bisection iterations in the choice of the next inverse temperature
 BISECT_MAX_ITER = 100
+# Smallest ratio of the smallest to the largest eigenvalue of an accepted scale matrix
+# (condition number below 1e10): a numerically singular matrix can still have a
+# Cholesky factor, but its solves fail or lose all precision
+EIG_RATIO_MIN = 1e-10
 
 
 class PersistentSMC:
@@ -330,7 +336,8 @@ class PersistentSMC:
         If ``max_time`` (seconds) is given, the run also ends at the first iteration
         boundary after that time has elapsed since the start of this call (the warm-up
         and the iteration in progress are completed), with ``timed_out`` set. Calling
-        it again continues the run, with a new time budget.
+        it again continues the run, with a new time budget. ``max_time=inf`` means no
+        limit, as ``None``.
 
         At most :py:data:`ANNEAL_MAX_ITERS` iterations with ``beta < 1`` and
         :py:data:`DISTINCT_MAX_ITERS` at ``beta=1`` are run per call; reaching either
@@ -927,9 +934,10 @@ def fit_mvt_fixed_nu(
     :param tol: Convergence tolerance
     :type tol: float
 
-    The scale matrix is passed through :py:func:`chol_with_jitter` before each
-    solve, so a singular matrix (e.g.: identical or collinear points) gets a small
-    diagonal jitter instead of raising an error.
+    A scale matrix that is singular or has a condition number above
+    ``1 / EIG_RATIO_MIN`` (e.g.: collinear points) gets a small diagonal jitter
+    (:py:func:`chol_with_jitter`) before it is used in a solve, instead of raising an
+    error.
 
     :raises ValueError: If ``data`` is not a 2-D array of finite values with more
         points than dimensions, or all its points are identical
@@ -964,11 +972,9 @@ def fit_mvt_fixed_nu(
         S_new = (w[:, None] * diff).T @ diff / n
         # Same result as chol_with_jitter(S_new)[0], without its input checks (the
         # data are finite and the product is symmetric up to rounding) unless the
-        # plain factorization fails. Symmetrizing a symmetric matrix is exact
+        # matrix is not well-conditioned. Symmetrizing a symmetric matrix is exact
         S_new = 0.5 * (S_new + S_new.T)
-        try:
-            np.linalg.cholesky(S_new)
-        except np.linalg.LinAlgError:
+        if not _well_conditioned(S_new):
             S_new = chol_with_jitter(S_new)[0]
 
         d_mu = mu_new - mu
@@ -985,9 +991,11 @@ def chol_with_jitter(
 ) -> tuple[np.ndarray, np.ndarray]:
     """Cholesky factor of a symmetric matrix, after averaging it with its transpose
     (so the returned matrix, its inverse and its factor describe the same matrix,
-    not only its lower triangle). If the factorization fails, a diagonal
-    jitter is added, starting at ``1e-10 * trace / dim`` and growing by a factor of
-    10 at each of up to ``n_tries`` tries.
+    not only its lower triangle). If the factorization fails, or the matrix has a
+    condition number above ``1 / EIG_RATIO_MIN`` (a numerically singular matrix can
+    still have a Cholesky factor), a diagonal jitter is added, starting at
+    ``1e-10 * trace / dim`` and growing by a factor of 10 at each of up to
+    ``n_tries`` tries.
 
     :param matrix: Symmetric matrix
     :type matrix: np.ndarray
@@ -997,8 +1005,8 @@ def chol_with_jitter(
     :raises ValueError: If ``matrix`` is not a square, symmetric (to a relative
         tolerance of ``1e-8``) 2-D array of finite values, or its factor is not
         finite
-    :raises np.linalg.LinAlgError: If the matrix is not positive definite and has a
-        zero trace, or after the last try
+    :raises np.linalg.LinAlgError: If the matrix is not positive definite (or not
+        well-conditioned) and has a zero trace, or after the last try
 
     :return: The symmetrized matrix that was factorized (with the jitter, if any),
         and its lower Cholesky factor
@@ -1018,6 +1026,9 @@ def chol_with_jitter(
         chol = np.linalg.cholesky(m)
         if not np.all(np.isfinite(chol)):
             raise ValueError("Cholesky factor contains non-finite values")
+        # A numerically singular matrix can have a Cholesky factor
+        if not _well_conditioned(m):
+            raise np.linalg.LinAlgError("Ill-conditioned matrix")
         return m, chol
 
     try:
@@ -1037,6 +1048,14 @@ def chol_with_jitter(
     raise np.linalg.LinAlgError(
         f"Scale matrix not positive definite after {n_tries} jittered tries"
     )
+
+
+def _well_conditioned(matrix: np.ndarray) -> bool:
+    """True if the symmetric ``matrix`` is positive definite with a condition
+    number below ``1 / EIG_RATIO_MIN`` (its smallest eigenvalue is larger than
+    ``EIG_RATIO_MIN`` times the largest)"""
+    eig = np.linalg.eigvalsh(matrix)
+    return bool(eig[0] > EIG_RATIO_MIN * eig[-1])
 
 
 def _as_count(name: str, value, minimum: int) -> int:
@@ -1179,5 +1198,7 @@ def systematic_resample(
         weights = np.asarray(weights) / np.sum(weights)
     positions = (rng.random_sample() + np.arange(size)) / size
     cumulative_sum = np.cumsum(weights)
-    idx = np.searchsorted(cumulative_sum, positions, side="left")
+    # Sample i covers [cumsum[i-1], cumsum[i]): a position equal to a cumulative sum
+    # goes to the next sample, so a zero-weight sample is never selected
+    idx = np.searchsorted(cumulative_sum, positions, side="right")
     return np.minimum(idx, len(weights) - 1)

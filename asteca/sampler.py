@@ -337,7 +337,7 @@ class Sampler:
             required to stop the run
         :type n_total: int
         :param max_time: Maximum run time in seconds of this call, or ``None`` (default)
-            for no limit
+            for no limit (``inf`` is also accepted, as no limit)
         :type max_time: float | None
 
         :raises ValueError: If the run is continued after changing the differential
