@@ -1,179 +1,106 @@
 """Sequential Monte Carlo core used by :py:class:`asteca.Sampler`: adaptive
 tempering with persistent sampling and Student-t preconditioned MCMC moves.
 
-This module is adapted from pocoMC v1.2.6 (https://github.com/minaskar/pocomc),
-Copyright 2022-Now Minas Karamanis (https://github.com/minaskar) and contributors,
-distributed under the GNU General Public License v3 (GPL-3.0).
+Adapted from pocoMC v1.2.6 (https://github.com/minaskar/pocomc), Copyright 2022-Now
+Minas Karamanis (https://github.com/minaskar) and contributors, distributed under the
+GNU General Public License v3 (GPL-3.0).
 
-Only the parts of pocoMC used by ASteCA are kept: bounded priors (uniform, or
-``scipy.stats`` distributions truncated to finite limits, see
+Only the parts of pocoMC used by ASteCA are kept: bounded priors (see
 :py:class:`asteca.modules.prior.Prior`) mapped to an unbounded space with a probit
 transform and a diagonal affine scaling, persistent sampling (importance weights that
 combine the particles of all the iterations), the choice of the next inverse
-temperature by bisection on the effective sample size (ESS) with the dynamic
-adjustment of the target ESS, multinomial resampling, and MCMC moves whose
-proposals use a Student-t fitted to the particles in each iteration. The normalizing flow (and thus PyTorch),
-i.e.: the preconditioning that gives Preconditioned Monte Carlo (PMC) its name, the
-evidence estimation with the flow, the blobs, the checkpointing and the
-multiprocessing pools are not included. Hence this is not PMC but the Sequential
-Monte Carlo sampler that pocoMC runs with ``precondition=False``, with the four
-changes below (and the same results otherwise).
+temperature by bisection on the effective sample size (ESS) with a dynamic target
+ESS, multinomial resampling, and MCMC moves with proposals from a Student-t fitted
+to the particles. The normalizing flow (the preconditioning of Preconditioned Monte
+Carlo), its evidence estimate, the blobs, the checkpointing and the multiprocessing
+are not included: this is the Sequential Monte Carlo sampler that pocoMC runs with
+``precondition=False``, with the changes below.
 
-Changes with respect to pocoMC's algorithm:
+Changes to pocoMC's algorithm:
 
-- MCMC proposal: pocoMC fits a Student-t to the particles (EM, ``fit_mvstud``) for
-  its t-preconditioned Crank-Nicolson (t-pCN) steps, which draw the scale of each
-  walker's step conditional on its position. That fit always returns ``nu = inf``
-  (it tests the sign of the score of ``nu`` at ``nu = 1e300``, where it is zero), so
-  all the steps are Gaussian pCN steps. Here the Student-t is fitted with
-  ``nu = T_NU`` fixed (:py:func:`fit_mvt_fixed_nu`), with the standard EM M-step (the
-  new location first, then the scale matrix around it; pocoMC uses the previous
-  location for the scale matrix) and a convergence test on both the location and the
-  scale matrix (pocoMC tests only ``nu``). At each step each walker makes,
-  independently, one of two moves:
+- MCMC proposal: pocoMC's Student-t fit (``fit_mvstud``) always returns ``nu = inf``
+  (it tests the score of ``nu`` at ``nu = 1e300``, where it is zero), so all its
+  t-pCN steps are Gaussian. Here the Student-t is fitted with ``nu = T_NU`` fixed
+  (:py:func:`fit_mvt_fixed_nu`, standard EM with a convergence test on the location
+  and the scale matrix), and at each step each walker makes, independently:
 
   - with probability ``1 - LOCAL_PROB``, a Gaussian pCN step reversible with respect
-    to ``N(mu, s * S)`` (``mu, S``: location and scale matrix of the Student-t), with
-    ``s ~ InvGamma(nu / 2, nu / 2)`` drawn independently of the walker's position.
-    Over ``s`` these steps have the heavy tails of the Student-t, with no
-    position-dependent scale (with pocoMC's t-pCN and ``nu = 3``, a few percent of
-    the fits were much slower, with walkers stuck for many iterations);
+    to ``N(mu, s * S)`` (location and scale matrix of the Student-t), with
+    ``s ~ InvGamma(nu / 2, nu / 2)`` drawn independently of the position: the heavy
+    tails of the Student-t without the position-dependent scale of t-pCN, which can
+    leave walkers stuck;
   - with probability ``LOCAL_PROB``, a random-walk Metropolis step
-    ``u' = u + LOCAL_SCALE * L z`` (``L L^T = S``, ``z`` standard normal), which
-    frees the walkers stuck where the pCN steps are rejected (the pCN step size is
-    often near its maximum of ``0.99``, i.e.: close to independence proposals).
+    ``u' = u + LOCAL_SCALE * L z`` (``L L^T = S``), which frees the walkers stuck
+    where the pCN steps are rejected.
 
-  Each step is a valid Metropolis-Hastings kernel for the tempered posterior, and the
-  choice between them does not depend on the state, so the move is valid; the
-  fitted Student-t only changes its efficiency.
-- MCMC move: as in pocoMC, all the walkers are moved until their mean log-posterior
-  stops increasing, with the step size adapted along the way. Here that is
-  ``beta * logl + logp + logdetj``, the log-density (up to a constant) of the
-  distribution the moves sample, in the transformed space where they work
-  (``logdetj`` is the log-Jacobian of the transform); pocoMC monitors ``logl + logp``
-  at all inverse temperatures, i.e. in parameter space and untempered. Without
-  ``beta`` the quantity is not that of the target for ``beta < 1``, and without
-  ``logdetj`` the move ended too early when the posterior is close to a prior limit,
-  where the Jacobian changes quickly: the walkers had not reached the target, which
-  biased the means towards the interior of the prior and the log-evidence low (by
-  ~0.1, see the validation below). The move does not end
-  before a minimum number of steps, after which a walker with the mean acceptance rate
-  of the steps so far would have stayed at its starting point with probability
-  :py:data:`UNMOVED_TARGET`. With a rough likelihood the plateau is reached after a
-  few steps, and without this minimum a large fraction of the walkers is never moved:
-  their starting points are stored again (duplicated samples). Like the plateau rule
-  and the step size adaptation, this condition depends on all the walkers through an
-  average (population-adaptive SMC, see the validation below).
-- Stopping rule: once the inverse temperature reaches ``1``, the run continues until
-  the ESS of the importance weighted particles of all the iterations, after summing
-  the weights of identical points (i.e.: of the distinct points), is at least
-  ``n_total``, with at most :py:data:`DISTINCT_MAX_ITERS` iterations at ``beta=1``
-  per call to :py:meth:`PersistentSMC.run`. pocoMC uses the ESS of the weights, which
-  counts copies of the same point as independent samples. At most
-  :py:data:`ANNEAL_MAX_ITERS` iterations with ``beta < 1`` are run per call (pocoMC
-  has no limit); reaching either limit sets ``capped``. Optionally, the run also
-  ends at the first iteration boundary after a maximum wall-clock time.
-- Posterior: all the samples with a non-zero importance weight are returned
-  (:py:meth:`PersistentSMC.posterior`). pocoMC first discards those with the smallest
-  weights while keeping 99% of the ESS (:py:func:`trim_weights`): this drops 25-65% of
-  the samples but only ~0.5% of the weight, all of it in the tails, so the standard
-  deviations of the posterior came out 1-4% too small and the outer percentiles too
-  close to the median (see the validation below). The trimming is kept inside each
-  iteration, where it only selects the particles used for the Student-t fit and the
-  resampling.
+  Both are valid Metropolis-Hastings kernels for the tempered posterior, and the
+  choice between them does not depend on the state.
+- MCMC move: as in pocoMC, the walkers are moved until their mean log-density stops
+  increasing, with the step size adapted along the way. Here this is the log-density
+  of the tempered target in the transformed space where the moves work,
+  ``beta * logl + logp + logdetj`` (:py:func:`_plateau_stat`). pocoMC monitors
+  ``logl + logp``, untempered and in parameter space, which near a prior limit can
+  end the move before the walkers reach the target. The move also takes a minimum
+  number of steps (:py:func:`_min_steps`), after which a walker with the mean
+  acceptance rate so far would have stayed at its starting point with probability
+  :py:data:`UNMOVED_TARGET`: with a rough likelihood the plateau is reached after a
+  few steps, leaving many walkers unmoved (duplicated samples).
+- Stopping rule: once ``beta = 1``, the run continues until the ESS of the distinct
+  points of all the iterations (summing the weights of identical points) reaches
+  ``n_total``. pocoMC uses the ESS of the weights, which counts copies of the same
+  point as independent samples. At most :py:data:`DISTINCT_MAX_ITERS` iterations at
+  ``beta = 1`` and :py:data:`ANNEAL_MAX_ITERS` with ``beta < 1`` are run per call to
+  :py:meth:`PersistentSMC.run` (either limit sets ``capped``), and an optional
+  wall-clock limit ends the run at an iteration boundary.
+- Posterior: all the samples with a non-zero weight are returned
+  (:py:meth:`PersistentSMC.posterior`). pocoMC discards those with the smallest
+  weights while keeping 99% of the ESS (:py:func:`trim_weights`), i.e. the tails,
+  which makes the posterior too narrow. The trimming is kept inside each iteration,
+  where it only selects the particles for the Student-t fit and the resampling.
+- Prior draws with a zero likelihood (``logl = -inf``) are kept, with ``L^0 = 1`` at
+  ``beta = 0`` (:py:func:`_tempered_logl`) and a zero weight at ``beta > 0``. pocoMC
+  replaces them with copies of the other draws, which biases the evidence. If the
+  likelihood is zero on most of the prior, an error is raised when no more than
+  ``n_dim`` distinct samples have a finite log-likelihood; otherwise the iterations
+  whose bisection cannot reach the target ESS are counted in ``n_ess_jumps``, and
+  the evidence is unreliable. ASteCA's likelihood is always finite.
 
-Changes with respect to pocoMC's code, which do not change ASteCA's results:
+Changes to pocoMC's code, with the same results in ASteCA's fits:
 
-- :py:func:`trim_weights` (discards the samples with negligible importance weights
-  in each iteration) obtains the ESS of all the candidate
-  thresholds at once from the cumulative sums of the sorted weights, instead of
-  computing them one at a time with a ``np.percentile()`` call over all the weights
-  for each of the (up to 1000) candidates. The selected threshold is then checked
-  with pocoMC's computation, so the kept samples and weights are identical. In
-  pocoMC this function dominated the run time of the sampler itself (excluding the
-  likelihood).
-- The Student-t fit checks that its input is a 2-D array of finite values, and the
-  Cholesky factor of the fitted scale matrix falls back to adding a small diagonal
-  jitter (:py:func:`chol_with_jitter`) when the matrix is not numerically positive
-  definite. pocoMC has neither: such inputs give an error (or invalid values)
-  there.
-- Prior draws with a zero likelihood (``logl = -inf``) are kept in the initial
-  sample, with ``L^0 = 1`` at ``beta = 0`` (:py:func:`_tempered_logl`), and get a zero
-  weight at ``beta > 0``. pocoMC replaces them with copies of the draws with finite
-  likelihoods, which biases the prior sample and the evidence. If the likelihood is
-  zero on most of the prior, too few draws may fall where it is not: an error is
-  raised if the next inverse temperature cannot reach the target ESS and no more
-  than ``n_dim`` distinct samples have a finite log-likelihood (the Student-t fit
-  would be degenerate). With more of them the run continues, and the iterations
-  whose bisection could not reach the target ESS are counted in ``n_ess_jumps``. In
-  that case the evidence is unreliable (it rests on the few prior draws with a
-  non-zero likelihood), the dynamic target ESS can grow by orders of magnitude, and
-  regions of non-zero likelihood where no prior draw fell may never be found.
-  ASteCA's likelihood is always finite, so this never happens in its fits.
-- Guards against inputs that pocoMC does not handle (they are never triggered in
-  ASteCA's fits, where :py:class:`asteca.Sampler` maps non-finite log-likelihoods to
-  ``-inf``): a log-likelihood with a shape other than ``(n,)`` or with NaN or
-  ``+inf`` values raises an error, the Student-t fit
-  requires more points than dimensions and adds a diagonal jitter to a singular
-  scale matrix inside its EM iterations, the Cholesky factorization rejects
-  non-symmetric or non-finite input and non-finite output (and averages the matrix
-  with its transpose, removing rounding asymmetries) and adds the jitter also to a
-  matrix with a condition number above ``1 / EIG_RATIO_MIN`` (e.g.: collinear
-  points), systematic resampling never selects a zero-weight sample, the step size of the pCN steps has a floor
-  (:py:data:`SIGMA_MIN`) instead of pocoMC's reflection of negative values with
-  ``abs()``, and the bisection of the next inverse temperature stops after
-  :py:data:`BISECT_MAX_ITER` iterations (it only fails to converge if the ESS jumps
-  as a function of beta, i.e. with zero likelihoods, see above). The stored
-  particle history and the weights are read-only, the callback receives a copy of
-  the current particles (dictionary and arrays: changing them does not change the
-  sampler's state), ``n_active > n_dim``, ``n_effective >= 1`` and ``n_total >= 1``
-  must be whole numbers, ``max_time`` must be ``None`` or a number ``> 0`` (a NaN
-  would disable it), and the dynamic target ESS is never below ``1`` (pocoMC's
-  can reach ``0``, which makes the bisection jump to ``beta=1``).
+- :py:func:`trim_weights` gets the ESS of all the candidate thresholds at once from
+  cumulative sums (pocoMC makes one ``np.percentile()`` call per candidate, which
+  dominated the run time of the sampler), with identical results.
+- Guards against inputs that pocoMC does not handle: checks of the log-likelihood
+  (shape, NaN, ``+inf``) and of the input of the Student-t fit, a diagonal jitter for
+  singular or ill-conditioned scale matrices (:py:func:`chol_with_jitter`), a floor on
+  the pCN step size (:py:data:`SIGMA_MIN`; pocoMC reflects negative values), at most
+  :py:data:`BISECT_MAX_ITER` bisection iterations, a dynamic target ESS of at least
+  ``1``, no zero-weight samples in the systematic resampling, read-only stored
+  particles, a copy of the particles for the callback, and validated particle counts
+  and ``max_time``.
 
-Not changed: in the inverse probit transform (:py:meth:`Reparameterize.inverse`),
-``erf`` rounds to exactly ``+/-1`` beyond ~8.2 (upper side) and ~8.4 (lower side)
-standard deviations of the scaled prior samples, so such points map exactly onto the
-prior limits while the log-Jacobian keeps its analytic value. This is left as it is:
-there the log-Jacobian is below ``-34``, so with a uniform prior the density of the
-target in the transformed space is ``~e^-34`` of its value at the center, and a
-proposal there is only accepted if the log-likelihood grows by ~34 within the last
-few tenths of a standard deviation, which ASteCA's likelihood does not do. A point on
-a prior limit is also valid (finite prior density and likelihood), and
-``scipy.special.ndtr`` saturates at the same values, so it would not help.
+Not changed: ``erf`` in the inverse probit transform (:py:meth:`Reparameterize.inverse`)
+rounds to ``+/-1`` beyond ~8.2-8.4 standard deviations, which maps those points onto
+the prior limits while the log-Jacobian keeps its analytic value (below ``-34``).
+Such points are valid, and a proposal there is only accepted if the log-likelihood
+grows by ~34 within a few tenths of a standard deviation.
 
 Validation: each MCMC step is a valid Metropolis-Hastings kernel, but the moves are
-adapted from averages over the walkers (the Student-t fit, the step size, the
-number of steps), so a move is not a fixed kernel. Beskos et al. (2016) prove the
-consistency (law of large numbers and central limit theorem, as the number of
-particles grows) of adaptive SMC whose kernel parameters and tempering are set from
-the particles; the number of steps set during the move is the same kind of
-population adaptation, but it is not covered by their assumptions.
-
-The unit tests (``tests/test_smc_core.py``) check the probit transform and its
-log-Jacobian, that the MCMC step leaves exact tempered targets invariant (each
-proposal alone, ``beta < 1``, a non-uniform prior, a peak near a prior limit), and
-the persistent weights and evidence against a slow reference implementation; they
-fail if the Jacobian, the prior or the tempering is dropped from, or the pCN term is
-changed in, the acceptance ratio. ``helpers/bench_tnu/validate_smc.py`` runs the
-sampler (default settings, ``n_total=256``, 90 seeds) on nine problems whose
-posterior and evidence are known: Gaussians in 1 to 5 dimensions (correlation 0.9,
-condition number 1000, peaks one standard deviation from the prior limits), a
-Student-t likelihood, two separate modes, a truncated normal prior, and two stress
-cases with a zero likelihood on half and on 97.5% of the prior. Each is also run
-with a fixed number of MCMC steps per move, to isolate the adaptive number of steps.
-The mean errors of the means, standard deviations, correlations, quantiles and mode
-weights are below 0.03 posterior standard deviations (1% for the standard
-deviations), and 4 of the 369 values outside the stress cases differ from zero by
-more than 3 standard errors (~1 expected by chance). The log-evidence is unbiased
-with the fixed number of steps, and 0.01-0.05 low with the adaptive one (a
-significant difference only with all the problems combined), small next to its
-seed-to-seed scatter of 0.06-0.35. Before the two changes that came out of these tests
-(no trimming of the posterior, ``logdetj`` in the plateau test, see above), 24 of
-the values were flagged (30 seeds): standard deviations 1-4% low, and near a prior
-limit the means biased towards the interior and the log-evidence ~0.1 low. On 250
-UCC clusters the two changes do not change the results beyond the sampler noise,
-with the same number of likelihood calls. These are evidence, not a proof.
+adapted from averages over the walkers (the Student-t fit, the step size and the
+number of steps). Beskos et al. (2016) prove the consistency of adaptive SMC whose
+kernel parameters and tempering are set from the particles; the number of steps set
+during the move is the same kind of adaptation, but it is not covered by their
+assumptions. On test problems with known posterior and evidence in 1 to 8 dimensions
+(correlated Gaussians with condition number 1000, Student-t and bimodal likelihoods,
+a truncated normal prior, peaks near the prior limits), the errors of the posterior
+means and quantiles are a few hundredths of a standard deviation at most, those of
+the standard deviations ~1% at most, and those of the log-evidence ~0.1 at most,
+inside its run-to-run scatter. The exception is several parameters close to their
+prior limits in 8 dimensions: the moves end slightly too early, which biases the
+means of those parameters by up to ~0.05 standard deviations towards the interior of
+the prior and makes their standard deviations ~2% too small (a fixed number of steps
+removes this, at several times the cost). These tests cannot rule out small biases
+on other targets, and the adaptive number of steps has no theoretical guarantee.
 
 References:
 
@@ -186,7 +113,6 @@ References:
 - Karamanis & Seljak (2025), Stat. Comput., 35, 144: "Persistent sampling: enhancing
   the efficiency of sequential Monte Carlo"
   https://link.springer.com/article/10.1007/s11222-025-10682-y
-
 - Beskos et al. (2016), Ann. Appl. Probab., 26, 1111: "On the convergence of
   adaptive sequential Monte Carlo methods"
   https://doi.org/10.1214/15-AAP1113
@@ -211,7 +137,7 @@ UNMOVED_TARGET = 0.05
 # distinct points is below n_total
 DISTINCT_MAX_ITERS = 40
 # Maximum number of iterations with beta < 1 per call to run(). ASteCA's fits take
-# ~15-25 (a sparse support of the likelihood can take ~50, see the module's docstring)
+# ~15-25 (a sparse support of the likelihood can take ~50)
 ANNEAL_MAX_ITERS = 200
 # Keys of the arrays of the moved walkers
 _STATE_KEYS = ("u", "x", "logdetj", "logl", "logp")
@@ -804,7 +730,7 @@ class PersistentSMC:
         logw, _ = self.particles.compute_logw_and_logz(1.0)
         # All the samples with a non-zero weight, without trim_weights(): the
         # samples with the smallest weights are in the tails, and discarding them
-        # makes the posterior narrower (see the validation in the module docstring)
+        # makes the posterior narrower
         weights = np.exp(logw)
         keep = weights > 0.0
         samples, logl, weights = samples[keep], logl[keep], weights[keep]
