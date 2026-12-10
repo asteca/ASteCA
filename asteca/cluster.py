@@ -136,6 +136,8 @@ class Cluster:
         self.e_pmra = e_pmra
         self.e_pmde = e_pmde
         self.probs = probs
+        # Seed used by the last fastmp() call (set by that method)
+        self.fastmp_seed: int | None = None
         self.verbose = verbose
 
         # Detect generation of empty Cluster object
@@ -763,7 +765,7 @@ class Cluster:
         required (see :py:meth:`get_center`), along with the number of members
         ``N_cluster`` (see :py:meth:`get_nmembers`). The estimated probabilities are
         stored in the ``probs`` attribute, overwriting any values already stored there
-        (with a warning).
+        (with a warning), and the seed used in the ``fastmp_seed`` attribute.
 
         :param fixed_centers: If ``True`` the center values (radec_c, pms_c, plx_c)
             stored in the object will be kept fixed throughout the process
@@ -773,8 +775,9 @@ class Cluster:
         :param eq_to_gal: Convert ``(RA, DEC)`` to ``(lon, lat)``. Useful for clusters
             with large ``DEC`` values to reduce the frame's distortion
         :type eq_to_gal: bool
-        :param seed: Random seed. If ``None`` a random integer will be generated, used
-            and printed (if ``verbose>1``)
+        :param seed: Random seed. If ``None`` a random integer will be generated, used,
+            printed (if ``verbose>1``) and stored in the ``fastmp_seed`` attribute, so
+            that the run can be reproduced
         :type seed: int | None
         :param mag_correct: If ``True``, remove the bias towards stars with small
             uncertainties (i.e.: brighter stars). The probabilities are adjusted so that
@@ -872,6 +875,7 @@ class Cluster:
         if self.probs is not None:
             warn("The existing values in the 'probs' attribute will be overwritten")
         self.probs = probs
+        self.fastmp_seed = seed
         if mag_correct:
             self._print(
                 "Probabilities stored in 'probs' attribute (magnitude corrected)", 1

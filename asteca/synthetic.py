@@ -147,7 +147,6 @@ class Synthetic:
             int(np.random.randint(0, 100_000)) if seed is None else int(seed)
         )
         self.verbose = verbose
-        self.rng = np.random.default_rng(self.seed)
 
         # Check options: gamma distribution, IMF function, extinction law
         options = {
@@ -644,7 +643,10 @@ class Synthetic:
         range of each parameter: the isochrones' ranges for ``met, loga``, ``>=0`` for
         ``alpha, beta, Av, DR, dm``, and ``>0`` for ``Rv``. A synthetic cluster is
         generated for each set, and all the properties below are estimated from the
-        same synthetic clusters.
+        same synthetic clusters. The random values of this method are drawn from a
+        generator created from the ``seed`` attribute at each call: calls with the
+        same arguments return the same values, and setting a new ``seed`` takes effect
+        in the next call.
 
         Per-star properties (``stars`` key of the returned dictionary), one array per
         property with a value for each observed star:
@@ -848,12 +850,16 @@ class Synthetic:
                 )
             )
 
+        # Random values of this call, from the object's seed (reproducible, and
+        # independent of earlier calls)
+        rng = np.random.default_rng(self.seed)
+
         # Sample the models and generate their synthetic clusters and isochrones.
         # Models that result in empty synthetic clusters are discarded
         models, synthcls, isoch_tracks, max_masses = [], [], [], []
         mass_infos = []
         for smodel in pre.sample_params(
-            self.rng, model, model_std, self._engine.sampling_ranges, N_models
+            rng, model, model_std, self._engine.sampling_ranges, N_models
         ):
             mass_info = {}
             isoch_arr, synth_arr = self._synth_one(
@@ -880,7 +886,7 @@ class Synthetic:
             turn_off_points = sst.turn_off_points(isoch_tracks, max_masses, color_idx)
         else:
             turn_off_points = sst.turn_off_points_from_user(
-                self.rng, turn_off, N_models_non_empty, color_idx
+                rng, turn_off, N_models_non_empty, color_idx
             )
         self.turn_off_points = turn_off_points
 
@@ -903,7 +909,7 @@ class Synthetic:
             extrinsic_pars,
             self.ext_law,
             self._engine.ext_coefs,
-            self.rng,
+            rng,
         )
         # Add ID column if it exists
         if obs.star_id is not None:
