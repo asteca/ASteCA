@@ -120,7 +120,7 @@ References:
 
 import time
 from collections.abc import Callable
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import numpy as np
 from scipy import special
@@ -203,10 +203,12 @@ class PersistentSMC:
     :param callback: Function called at the end of each iteration with the dictionary
         of the current particles (used to print the progress). It receives a copy of
         the dictionary and of its arrays, so it can not change the state of the
-        sampler. After the
-        warm-up, ``weights`` are those of the weighted particles of all the
-        iterations before the resampling, not of the resampled ``x``
+        sampler. After the warm-up, ``weights`` are those of the weighted particles
+        of all the iterations before the resampling, not of the resampled ``x``
     :type callback: Callable[[dict], None] | None
+
+    :raises ValueError: If ``n_effective`` or ``n_active`` is not a whole number >= 1,
+        or ``n_active`` is not larger than the number of parameters
     """
 
     def __init__(
@@ -319,6 +321,11 @@ class PersistentSMC:
         At most :py:data:`ANNEAL_MAX_ITERS` iterations with ``beta < 1`` and
         :py:data:`DISTINCT_MAX_ITERS` at ``beta=1`` are run per call; reaching either
         limit ends the run with ``capped`` set.
+
+        :param n_total: Target ESS of the distinct points of the persistent samples
+        :type n_total: int
+        :param max_time: Time budget of this call in seconds, or ``None`` for no limit
+        :type max_time: float | None
 
         :raises ValueError: If ``n_total`` is not a whole number >= 1, or
             ``max_time`` is not ``None`` or a number > 0
@@ -909,6 +916,11 @@ def fit_mvt_fixed_nu(
     of the scale matrix (Frobenius norm) and the change of the location (in units of
     the scale matrix) are both below ``tol``.
 
+    A scale matrix that is singular or has a condition number above
+    ``1 / EIG_RATIO_MIN`` (e.g.: collinear points) gets a small diagonal jitter
+    (:py:func:`chol_with_jitter`) before it is used in a solve, instead of raising an
+    error.
+
     :param data: Points, shape ``(n, dim)``
     :type data: np.ndarray
     :param nu: Degrees of freedom (fixed)
@@ -917,11 +929,6 @@ def fit_mvt_fixed_nu(
     :type max_iter: int
     :param tol: Convergence tolerance
     :type tol: float
-
-    A scale matrix that is singular or has a condition number above
-    ``1 / EIG_RATIO_MIN`` (e.g.: collinear points) gets a small diagonal jitter
-    (:py:func:`chol_with_jitter`) before it is used in a solve, instead of raising an
-    error.
 
     :raises ValueError: If ``data`` is not a 2-D array of finite values with more
         points than dimensions, or all its points are identical
@@ -1042,11 +1049,21 @@ def _well_conditioned(matrix: np.ndarray) -> bool:
     return bool(eig[0] > EIG_RATIO_MIN * eig[-1])
 
 
-def _as_count(name: str, value, minimum: int) -> int:
+def _as_count(name: str, value: Any, minimum: int) -> int:
     """Return ``value`` as an ``int`` after checking that it is a whole number (an
     integer, or a float with no fractional part; not a bool) of at least ``minimum``
 
+    :param name: Name of the value, used in the error messages
+    :type name: str
+    :param value: Value to check
+    :type value: Any
+    :param minimum: Smallest allowed value
+    :type minimum: int
+
     :raises ValueError: If it is not
+
+    :return: ``value`` as an ``int``
+    :rtype: int
     """
     is_number = not isinstance(value, (bool, np.bool_)) and isinstance(
         value, (int, float, np.integer, np.floating)
@@ -1062,8 +1079,16 @@ def _check_logl(logl: np.ndarray, n: int) -> np.ndarray:
     """Return ``logl`` as a float array after checking that it has shape ``(n,)``
     and no NaN or ``+inf`` values (``-inf``, a zero likelihood, is allowed)
 
+    :param logl: Log-likelihood values returned by the log-likelihood function
+    :type logl: np.ndarray
+    :param n: Number of points the log-likelihood was evaluated on
+    :type n: int
+
     :raises ValueError: If ``logl`` does not have shape ``(n,)`` or has NaN or
         ``+inf`` values
+
+    :return: ``logl`` as a float array
+    :rtype: np.ndarray
     """
     logl = np.asarray(logl, dtype=float)
     if logl.shape != (n,):
