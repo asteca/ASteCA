@@ -7,19 +7,38 @@ from .warn import warn
 
 # summary() warns about the parameters whose 1D posterior density at the median is
 # below this fraction of the density at the main mode: the median falls between modes
-# (or on a flat tail far from a peak at a prior limit). Unimodal shapes (normal,
-# half-normal, exponential, lognormal) sampled with 300-800 weighted samples gave
-# ratios >= 0.5 in tests; the 500-cluster UCC batch flagged 44 of 2280 marginals,
-# mostly bimodal posteriors
+# (or on a flat tail far from a peak at a prior limit). Unimodal posteriors, also
+# moderately skewed ones, keep the ratio above this value (e.g.: it is 0.5 for an
+# exponential)
 MODE_GAP = 0.4
+# summary() also warns about the parameters with a second mode: a secondary peak of
+# the KDE separated from a higher one by a valley below MODE_VALLEY times its height,
+# whose basin (the mass between the lowest points that separate it from higher peaks,
+# or the limits) holds more than MODE_MINOR_MASS of the posterior. It catches the
+# bimodal posteriors whose median falls on the shoulder of a peak, missed by
+# MODE_GAP. The basin mass ignores small bumps on the flank or tail of a peak, and the
+# limits are strict enough that unimodal posteriors (symmetric, skewed, heavy-tailed or
+# flat), sampled with a few hundred weighted points, are rarely flagged
+MODE_VALLEY = 0.5
+MODE_MINOR_MASS = 0.2
+# summary() warns about the parameters with more than this fraction of the posterior
+# within 1% of the width of the prior from one of its limits (a flat posterior gives
+# ~0.01): the posterior piles up against that limit and is truncated by it. Limits at
+# the lowest valid value of a parameter (e.g.: Av=0, DR=0) are not checked, as low
+# values there are expected; limits at the edges of the isochrone grid (met, loga)
+# give their own warning, as only a wider grid can extend them
+EDGE_FRAC_WARN = 0.1
+# Parameters whose valid range is that of the isochrone grid
+GRID_PARAMS = ("met", "loga")
 
 
 def weighted_stats(
     x: np.ndarray, weights: np.ndarray, bounds: np.ndarray
 ) -> dict[str, np.ndarray]:
     """Weighted median, mean, main mode, STDDEV, and 16th and 84th percentiles of
-    each column of ``x``, and the density at the median relative to that at the mode
-    (``gap``).
+    each column of ``x``, the density at the median relative to that at the mode
+    (``gap``), and the mass and location of the second mode (``split, split_at``, see
+    :py:func:`second_mode`).
 
     :param x: Samples, shape ``(N, n_cols)``
     :type x: np.ndarray
@@ -28,8 +47,8 @@ def weighted_stats(
     :param bounds: ``(min, max)`` limits of each column, shape ``(n_cols, 2)``
     :type bounds: np.ndarray
 
-    :return: Dictionary with the keys ``median, mean, mode, std, p16, p84, gap``, each
-        an array with one value per column
+    :return: Dictionary with the keys ``median, mean, mode, std, p16, p84, gap,
+        split, split_at``, each an array with one value per column
     :rtype: dict[str, np.ndarray]
     """
     w_sum = np.sum(weights)
@@ -38,7 +57,9 @@ def weighted_stats(
     p16, p50, p84 = np.percentile(
         x, (16, 50, 84), axis=0, weights=weights, method="inverted_cdf"
     )
-    mode, gap = np.array(p50, dtype=float), np.ones(x.shape[1])
+    n_cols = x.shape[1]
+    mode, gap = np.array(p50, dtype=float), np.ones(n_cols)
+    split, split_at = np.zeros(n_cols), np.full(n_cols, np.nan)
     for j, (lo, hi) in enumerate(bounds):
         kde = weighted_kde(x[:, j], weights, lo, hi)
         if kde is None:  # no spread: the mode is the median
@@ -46,6 +67,7 @@ def weighted_stats(
         grid, dens = kde
         mode[j] = grid[np.argmax(dens)]
         gap[j] = np.interp(p50[j], grid, dens) / dens.max()
+        split[j], split_at[j] = second_mode(grid, dens)
     return {
         "median": p50,
         "mean": mean,
@@ -54,7 +76,53 @@ def weighted_stats(
         "p16": p16,
         "p84": p84,
         "gap": gap,
+        "split": split,
+        "split_at": split_at,
     }
+
+
+def second_mode(grid: np.ndarray, dens: np.ndarray) -> tuple[float, float]:
+    """Mass and location of the largest secondary peak of a density that is
+    separated from a higher peak by a valley below ``MODE_VALLEY`` times its height.
+
+    The peaks are found on the density padded with zeros, so that a posterior that
+    piles up against a limit where it is reflected (see :py:func:`weighted_kde`) has
+    a peak there. The valley of a peak is its base level (its height minus its
+    topographic prominence), the higher of the lowest points that separate it from a
+    higher peak (or from the ends) on each side, and its mass is that of its basin,
+    the density between those two lowest points. Small bumps on the flank or the tail
+    of a peak have a small basin.
+
+    :param grid: Points where the density is evaluated
+    :type grid: np.ndarray
+    :param dens: Density (not normalized)
+    :type dens: np.ndarray
+
+    :return: Fraction of the mass in the basin of the largest such secondary peak and
+        its location, or ``(0, nan)`` if there is none
+    :rtype: tuple[float, float]
+    """
+    from scipy.signal import find_peaks
+
+    total = float(np.sum(dens))
+    padded = np.concatenate([[0.0], dens, [0.0]])
+    idx, props = find_peaks(padded, prominence=0.0)
+    if len(idx) < 2 or total <= 0:
+        return 0.0, np.nan
+    cum = np.concatenate([[0.0], np.cumsum(dens)])
+    main = idx[np.argmax(padded[idx])]
+    mass, at = 0.0, np.nan
+    for i, prom, lb, rb in zip(
+        idx, props["prominences"], props["left_bases"], props["right_bases"]
+    ):
+        height = padded[i]
+        if i == main or (height - prom) >= MODE_VALLEY * height:
+            continue
+        # Density strictly between the bases (padded indices lb, rb)
+        m = float(cum[rb - 1] - cum[lb]) / total
+        if m > mass:
+            mass, at = m, float(grid[i - 1])
+    return mass, at
 
 
 def edge_fractions(
@@ -81,27 +149,97 @@ def edge_fractions(
     return edge_low, edge_high
 
 
+def warn_edges(
+    names: list[str],
+    edge_low: np.ndarray,
+    edge_high: np.ndarray,
+    bounds: np.ndarray,
+    valid: np.ndarray,
+) -> None:
+    """Warn about the parameters whose posterior piles up against a limit of its
+    prior (more than ``EDGE_FRAC_WARN`` of the posterior within ``1%`` of the width of
+    the prior from it, see :py:func:`edge_fractions`). Limits at the lowest valid
+    value of a parameter (e.g.: ``Av=0``) are not checked; limits at the edges of the
+    isochrone grid (``met, loga``) give their own warning.
+
+    :param names: Names of the parameters
+    :type names: list[str]
+    :param edge_low: Fraction of the posterior at the lower limit, per parameter
+    :type edge_low: np.ndarray
+    :param edge_high: Fraction of the posterior at the upper limit, per parameter
+    :type edge_high: np.ndarray
+    :param bounds: ``(min, max)`` limits of each prior, shape ``(n_params, 2)``
+    :type bounds: np.ndarray
+    :param valid: ``(min, max)`` valid values of each parameter (the isochrone grid
+        for ``met, loga``), shape ``(n_params, 2)``
+    :type valid: np.ndarray
+    """
+    for par, fracs, lims, valid_lims in zip(
+        names, zip(edge_low, edge_high), bounds, valid
+    ):
+        for side, frac, lim, valid_lim in zip(
+            ("lower", "upper"), fracs, lims, valid_lims
+        ):
+            if frac <= EDGE_FRAC_WARN:
+                continue
+            at_valid = bool(np.isclose(lim, valid_lim))
+            if at_valid and par not in GRID_PARAMS:
+                # Lowest valid value of the parameter (e.g.: Av=0): expected
+                continue
+            pct = f"{100 * frac:.0f}% of it within 1% of the width of the prior"
+            if at_valid:
+                msg = (
+                    f"The posterior of '{par}' piles up against the {side} limit of "
+                    + f"the isochrone grid ({lim:.4g}; {pct}): the solution may lie "
+                    + "outside the grid"
+                )
+            else:
+                msg = (
+                    f"The posterior of '{par}' piles up against the {side} limit of "
+                    + f"its prior ({lim:.4g}; {pct}): the prior is probably too narrow"
+                )
+            # The warning points to the caller of this function
+            warn(msg, stacklevel=2)
+
+
 def warn_mode_gaps(
     names: list[str],
     gap: np.ndarray,
+    split: np.ndarray,
+    split_at: np.ndarray,
     median: dict[str, float],
     mode: dict[str, float],
 ) -> None:
-    """Warn about the parameters whose density at the median is below ``MODE_GAP``
-    times that at the main mode (median between separate modes, or far from the main
-    one).
+    """Warn (once per parameter) about the parameters with a second mode that holds
+    more than ``MODE_MINOR_MASS`` of the posterior (see :py:func:`second_mode`), or
+    whose density at the median is below ``MODE_GAP`` times that at the main mode
+    (median between separate modes, or far from the main one).
 
     :param names: Names of the parameters
     :type names: list[str]
     :param gap: Density at the median relative to that at the mode, per parameter
     :type gap: np.ndarray
+    :param split: Mass of the second mode, per parameter
+    :type split: np.ndarray
+    :param split_at: Location of the second mode, per parameter
+    :type split_at: np.ndarray
     :param median: Median of each parameter
     :type median: dict[str, float]
     :param mode: Main mode of each parameter
     :type mode: dict[str, float]
     """
-    for par, g in zip(names, gap):
-        if g < MODE_GAP:
+    for par, g, s, s_at in zip(names, gap, split, split_at):
+        if s > MODE_MINOR_MASS:
+            warn(
+                f"The posterior of '{par}' is multimodal: a second mode at "
+                + f"{s_at:.4g} holds {100 * s:.0f}% of it (main mode at "
+                + f"{mode[par]:.4g}, median {median[par]:.4g}). The median, mean "
+                + "and percentiles do not describe a single solution: inspect the "
+                + "posterior",
+                # The warning points to the caller of this function
+                stacklevel=2,
+            )
+        elif g < MODE_GAP:
             warn(
                 f"The posterior of '{par}' is multimodal or strongly skewed: its "
                 + f"density at the median ({median[par]:.4g}) is "
@@ -138,7 +276,9 @@ def weighted_kde(
 
     The bandwidth follows Silverman's rule, ``0.9 * min(std, IQR / 1.349) *
     ESS**(-1/5)``, with the weighted ``std`` and interquartile range, and the
-    effective sample size of the weights. The robust ``IQR`` term keeps the
+    effective sample size of the distinct samples (:py:func:`ess_unique`: copies of
+    the same point, from resampling and rejected MCMC moves, add no information and
+    would make the bandwidth too narrow). The robust ``IQR`` term keeps the
     bandwidth from merging separate modes. The weighted samples are binned on a grid
     with a spacing of ``1/5`` of the bandwidth (between 64 and 4096 points) that
     spans the samples (plus 3 bandwidths, within ``[lo, hi]``), and convolved with
@@ -169,7 +309,7 @@ def weighted_kde(
     # copies of the same point)
     if not spread > 1e-10 * max(abs(float(mean)), 1.0):
         return None
-    bw = 0.9 * spread * effective_sample_size(w) ** (-0.2)
+    bw = 0.9 * spread * ess_unique(x[:, None], w) ** (-0.2)
 
     a, b = max(lo, float(x.min()) - 3 * bw), min(hi, float(x.max()) + 3 * bw)
     n_grid = int(np.clip((b - a) / (bw / 5), 64, 4096))

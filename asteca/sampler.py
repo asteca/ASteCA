@@ -6,38 +6,34 @@ from .synthetic import Synthetic
 
 # Temperature used with temperature="auto", as (max N, temperature) pairs: the first
 # pair with N <= max N applies, where N is the number of stars in the observed
-# cluster. Calibrated on mock clusters (coverage of the true values by the
-# 16th-84th percentiles close to 68%) and checked on real clusters: T > 1 degrades
-# the fit of small clusters, while for larger clusters it accounts for the mismatch
-# between the model and the data (and for the random sampling of the synthetic
-# clusters), which otherwise produces too narrow posteriors.
-# With two colors these values are multiplied by 2 (the number of colors): the
-# likelihood adds one Hess diagram per color, all of them sharing the magnitude, so its
-# range doubles. Tested on mocks with a redundant (G-RP added to BP-RP) and an
-# independent (U-B added to B-V) second color: the factor 2 restores the coverage of the
-# fits with one color (and gives the same results for the redundant color), while
-# keeping the gain in accuracy of the independent color. Without it the posteriors are
-# too narrow (coverage ~0.5 for N<=400)
-# The calibration used the integer (one bin per star) binning of the previous versions
-# of the likelihood. With the cloud-in-cell binning the same values give somewhat wider
-# intervals (68% coverage ~0.9 instead of ~0.83 on mock clusters with N>150); halving
-# them for N>150 matched the previous coverage on two of three sets of mocks but fell
-# to ~0.7 on the third, so they are kept. With twice the number of Hess diagram bins
-# (see likelihood.hess_bin_edges) the posteriors are ~20% narrower and the 68% coverage
-# on mocks is 0.74 (N<=150), 0.84 (150-400) and 0.85 (N>400), still above 68%
+# cluster. The values were calibrated on mock clusters so that the 16th-84th
+# percentiles cover the true values ~68% of the time (or somewhat more). A temperature
+# above 1 accounts for the mismatch between the model and the data, and for the random
+# sampling of the synthetic clusters, which otherwise give too narrow posteriors for
+# large clusters; for small clusters it degrades the fit.
+# With more than one color these values are multiplied by the number of colors: the
+# likelihood adds one Hess diagram per color, all of them sharing the magnitude, so
+# without the factor the posteriors are too narrow.
 AUTO_TEMPERATURES = ((150, 1.0), (400, 2.0), (np.inf, 4.0))
-# With few fitted parameters and few stars the values above are multiplied by
-# AUTO_FEW_PARAMS_FACTOR: if at most AUTO_FEW_PARAMS_MAX parameters are fitted and
-# N <= AUTO_FEW_PARAMS_N. The values above were calibrated fitting ~5 parameters, whose
-# correlations (e.g.: age with distance, extinction and metallicity) widen the marginal
-# posteriors. Fixing the other parameters, even at their correct values, halves the
-# width of the age posterior while its error stays the same: on mocks with N<=150 the
-# 68% coverage of the age fell to ~0.5 with 1-2 fitted parameters (0.83 with 5). A
-# temperature of 2 restored it (0.65-0.69, 95% coverage 0.99) with the same errors.
-# Fits with 3 or more parameters, and with 1-2 parameters for N>150, were covered
+# The values above assume a typical fit of ~5 parameters, whose correlations (e.g.:
+# age with distance, extinction and metallicity) widen the marginal posteriors. With
+# fewer fitted parameters the posteriors are narrower while the errors stay the same,
+# which matters for small clusters: if at most AUTO_FEW_PARAMS_MAX parameters are
+# fitted and N <= AUTO_FEW_PARAMS_N, the temperature is multiplied by
+# AUTO_FEW_PARAMS_FACTOR
 AUTO_FEW_PARAMS_MAX = 2
 AUTO_FEW_PARAMS_N = 150
 AUTO_FEW_PARAMS_FACTOR = 2.0
+# run() warns if more than this fraction of the likelihood evaluations used synthetic
+# clusters that do not overlap the observed one: most of the prior volume can not
+# reproduce the cluster. With priors that are reasonable for the cluster the fraction
+# is usually a few percent at most
+NO_OVERLAP_WARN = 0.5
+# run() warns if, in the MCMC move of the last iteration, a particle with the mean
+# acceptance rate has more than this probability of not having moved. Each move runs
+# until that probability is at most 5% (see smc.UNMOVED_TARGET), so it is only exceeded
+# when the acceptance is so low that the move reaches its maximum number of steps
+UNMOVED_WARN = 0.1
 
 
 class Sampler:
@@ -164,7 +160,7 @@ class Sampler:
         self.D = np.nan
         self.D_std = np.nan
         # Number of log-likelihood evaluations, and of those whose synthetic cluster
-        # does not overlap the observed one, used by summary()
+        # does not overlap the observed one, used by run() (NO_OVERLAP_WARN)
         self._n_lnl = 0
         self._n_lnl_no_overlap = 0
 
@@ -359,6 +355,23 @@ class Sampler:
         the ``synthcl`` object (see :py:attr:`asteca.Synthetic.DR_distribution`) at
         the time of the first call, stored in the ``DR_distribution`` attribute.
 
+        A warning is issued if more than half of the likelihood evaluations (of all
+        the calls so far) used synthetic clusters that do not overlap the observed
+        one: no synthetic star falls in any bin of the observed Hess diagram, or the
+        synthetic cluster is empty (e.g.: all its stars are fainter than the maximum
+        magnitude). These models get a 'no match' distance ``>= 1`` (see :ref:`plr`)
+        instead of a likelihood, and do not bias the posterior, but most of the prior
+        volume can not reproduce the cluster: narrower priors would make the run
+        faster.
+
+        A warning is also issued if the MCMC moves of the last iteration accepted so
+        few of the proposed steps that a particle had more than a ``10%`` probability
+        of not being moved, even after the maximum number of steps. The step size of
+        the moves is tuned towards an acceptance rate of ``0.234``, and each move
+        normally runs until that probability is at most ``5%``. Particles that are not
+        moved are stored again as copies of the same point, so the posterior rests on
+        fewer distinct samples (see ``ess_unique`` in :py:meth:`summary`).
+
         At the end of the run, the goodness of fit of the synthetic cluster generated
         with the posterior medians (those of :py:meth:`summary`) is computed with
         :py:meth:`asteca.Synthetic.cmd_overlap` (default kernel widths), and stored
@@ -422,11 +435,11 @@ class Sampler:
         self._print(f"Iterations     : {self.n_iter}", 1)
         self._print(f"Likelihood calls: {self.n_calls}", 1)
         if self.verbose > 1:
-            from .modules.smc import effective_sample_size
+            from .modules.posterior_stats import ess_unique
 
-            # Effective sample size of the posterior samples, see summary()
-            _, weights = self.posterior()
-            self._print(f"ESS            : {effective_sample_size(weights):.0f}", 1)
+            # Effective sample size of the distinct posterior samples, see summary()
+            samples, weights = self.posterior()
+            self._print(f"ESS (distinct) : {ess_unique(samples, weights):.0f}", 1)
         self._print(f"Best distance  : {self.best_dist:.3f}", 1)
         if self._smc.capped:
             from .modules.smc import ANNEAL_MAX_ITERS, DISTINCT_MAX_ITERS
@@ -478,6 +491,31 @@ class Sampler:
                 + f"{self._smc.n_ess_jumps} iteration(s) could not reach the target "
                 + "ESS. The evidence is unreliable and parts of the posterior may be "
                 + "missing"
+            )
+        no_overlap_frac = self._n_lnl_no_overlap / max(self._n_lnl, 1)
+        if no_overlap_frac > NO_OVERLAP_WARN:
+            from .modules.warn import warn
+
+            warn(
+                f"{100 * no_overlap_frac:.0f}% of the likelihood evaluations used "
+                + "synthetic clusters that do not overlap the observed one: most of "
+                + "the prior volume can not reproduce the cluster. Narrower priors "
+                + "would make the run faster"
+            )
+        # Probability that a particle with the mean acceptance rate of the last move
+        # was never moved by it
+        accept = float(self._smc.current["accept"])
+        steps = int(self._smc.current["steps"])
+        p_unmoved = (1.0 - accept) ** steps
+        if p_unmoved > UNMOVED_WARN:
+            from .modules.warn import warn
+
+            warn(
+                f"The MCMC moves of the last iteration accepted {100 * accept:.1f}% "
+                + f"of the proposals: after {steps} steps (the limit) a particle had a "
+                + f"~{100 * p_unmoved:.0f}% probability of not being moved. The "
+                + "posterior rests on fewer distinct samples (see 'ess_unique' in "
+                + "summary())"
             )
 
         # Goodness of fit of the posterior medians, see Synthetic.cmd_overlap()
@@ -552,7 +590,7 @@ class Sampler:
         )
         return samples, weights
 
-    def summary(self) -> dict[str, dict[str, float]]:  # noqa: DOC502, RUF100
+    def summary(self) -> dict[str, dict]:  # noqa: DOC502, RUF100
         """Summary statistics of the posterior of each fitted parameter, and
         diagnostics of the run, after :py:meth:`run`.
 
@@ -564,103 +602,75 @@ class Sampler:
 
         Statistics (one value per fitted parameter):
 
-        - ``median, mean, std, p16, p84``: median, mean, standard deviation, and
-          16th and 84th percentiles.
-        - ``mode``: main mode of the 1D posterior, the maximum of its weighted
-          kernel density estimate (with the density reflected at the limits of the
-          prior, so a posterior that piles up against a limit has its mode there).
-          A warning is issued for each parameter whose posterior density at the
-          median is less than ``40%`` of that at the mode: the median falls between
-          separate modes, or on a flat tail far from the peak, and the median, mean
-          and percentiles do not describe a single solution (inspect the posterior,
-          e.g. with a corner plot). For moderately skewed posteriors the mode,
-          median and mean differ without that being a problem, and no warning is
-          issued (e.g.: the density at the median of an exponential distribution is
-          ``50%`` of that at its mode); only a strongly skewed one, with a long flat
-          tail, can trigger it.
-        - ``edge_low, edge_high``: fraction of the posterior (sum of the weights)
-          within ``1%`` of the width of the prior from its lower and upper limits.
-          A flat posterior gives ``~0.01``. Much larger values mean that the
-          posterior piles up against that limit: the prior is too narrow (or the
-          fit is stuck at its limit), and the statistics of that parameter are
-          truncated. This is expected for limits that are physical (e.g.: ``Av=0``
-          or ``DR=0``) or that are those of the isochrones (``met, loga``), and for
-          the limit of a prior distribution that peaks at it (e.g.: a half-normal
-          ``DR`` prior, ``(stats.norm(0, 1), 0, 5)``).
+        - ``median, mean, mode, std, p16, p84, A_mean``: median, mean, main mode,
+          standard deviation, 16th and 84th percentiles, and mean extinction
+          of the 1D posteriors of each fitted parameter.
 
-        Mean extinction (``A_mean`` key): ``median, mean, mode, std, p16, p84`` of the
-        mean extinction of the cluster stars, ``Av + f_mean * DR``, where ``f_mean``
-        is the mean fraction of ``DR`` received by the stars (``0.5`` for the
-        ``foreground`` differential reddening model, ``0.375`` for ``internal``; the
-        model used in the run). ``Av`` or ``DR`` take their default values if they
-        were not fitted, so it is equal to ``Av`` if ``DR`` was fixed to ``0``. When
-        ``DR`` is fitted it is better constrained than ``Av`` and ``DR``, which are
-        anti-correlated (see :ref:`mean_extinction`). It is obtained for each
+        The mean extinction ``A_mean`` is a dictionary that contains: ``median, mean,
+        mode, std, p16, p84`` of the mean extinction of the cluster stars. This is
+        defined as ``Av + f_mean * DR``, where ``f_mean`` is the mean fraction of ``DR``
+        received by the stars (``0.5`` for the ``foreground`` differential reddening
+        model, ``0.375`` for ``internal``). ``Av`` or ``DR`` take their default values
+        if they were not fitted, so it is equal to ``Av`` if ``DR`` was fixed to
+        ``0``. When ``DR`` is fitted it is better constrained than ``Av`` and ``DR``,
+        which are anti-correlated (see :ref:`mean_extinction`). It is obtained for each
         posterior sample, so its interval is not the combination of those of ``Av``
         and ``DR``.
 
-        Diagnostics of the run (``diagnostics`` key, single values):
+        .. note::
+            A warning is issued for each parameter whose posterior is multimodal
+            (the median, mean and percentiles then do not describe a single
+            solution), or piles up against a limit of its prior (the prior is
+            probably too narrow, or the solution may lie outside the isochrone grid).
+            Limits at the lowest valid value of a parameter (e.g.: ``Av=0``) are
+            not checked. See :ref:`sampler_summary` for the criteria.
 
-        - ``ess``: effective sample size of the posterior samples, ``sum(w)**2 /
-          sum(w**2)`` for the weights ``w``, i.e.: the number of independent
-          samples they are equivalent to, counting copies of the same point as
-          independent samples.
-        - ``ess_unique``: the ESS after merging the samples with identical values
-          (summing their weights). The samples of all the iterations are kept, and
-          resampling and rejected MCMC moves produce copies of the same point,
-          which ``ess`` counts as independent. The run continues until this value
-          reaches the ``n_total`` value passed to :py:meth:`run`. A value well
-          below ``n_total`` means that the run reached the limit of
-          iterations (with a warning): the posterior rests on few distinct points.
-        - ``accept``: mean acceptance rate of the MCMC moves of the last iteration
-          (the sampler adapts the moves towards ``~0.23``). Values close to ``0``
-          mean that the particles barely moved in the posterior.
-        - ``steps``: number of MCMC steps of the last iteration. The MCMC stops
-          when the mean log-posterior of the particles no longer increases, or
-          after ``10 * max(1, N // 2)`` steps for ``N`` fitted parameters, but not before
-          a minimum number of steps set from the acceptance rate (up to three times
-          that limit). Reaching the limit means that the particles had not settled.
-        - ``no_overlap_frac``: fraction of the log-likelihood evaluations of the run
-          whose synthetic cluster does not overlap the observed one: no synthetic
-          star falls in any bin of the observed Hess diagram, or the synthetic
-          cluster is empty (e.g.: all its stars are fainter than the maximum
-          magnitude). These models get a 'no match' distance ``>= 1`` (see
-          :ref:`plr`) instead of a likelihood. A large fraction means that much of
-          the prior volume can not reproduce the observed cluster: the run spends
-          evaluations there, and narrower priors make it faster.
-        - ``D, D_std``: goodness of fit of the synthetic cluster generated with the
-          posterior medians, and its expected chance fluctuation for a correct model
-          (see :ref:`cmd_overlap`). Computed once at the end of :py:meth:`run` (the
-          ``D`` and ``D_std`` attributes), not by this method. ``D<=0.25`` is a
-          reasonable general threshold for a good fit.
+        Diagnostics of the run (``diagnostics`` key):
+
+        - ``ess_unique``: effective sample size of the posterior, i.e.: the number
+          of independent samples it is equivalent to, counting identical samples
+          once. The run continues until it reaches the ``n_total`` value passed
+          to :py:meth:`run`; a lower value means that the
+          run stopped earlier (iteration limit or ``max_time``).
+        - ``D``: goodness of fit of the synthetic cluster generated with the
+          posterior medians (see :ref:`cmd_overlap`). ``D<=0.25`` is a reasonable
+          general threshold for a good fit.
+        - ``D_std``: expected chance fluctuation of ``D`` for a correct model.
 
         :raises ValueError: If the sampler has not been run
 
-        :return: Dictionary with the keys ``median, mean, mode, std, p16, p84,
-            edge_low, edge_high``, each one a dictionary with the value of that
-            statistic for each fitted parameter, the key ``A_mean``, a dictionary with
-            the keys ``median, mean, mode, std, p16, p84`` of the mean extinction, and
-            the key
-            ``diagnostics``, a dictionary with the keys ``ess, ess_unique, accept,
-            steps, no_overlap_frac, D, D_std``
-        :rtype: dict[str, dict[str, float]]
+        :return: Dictionary with the keys ``median, mean, mode, std, p16, p84``,
+            each one a dictionary with the value of that statistic for each fitted
+            parameter, the key ``A_mean``, a dictionary with the keys ``median, mean,
+            mode, std, p16, p84`` of the mean extinction, and the key
+            ``diagnostics``, a dictionary with the keys ``ess_unique, D, D_std``
+        :rtype: dict[str, dict]
         """
         from .modules import posterior_stats as ps
-        from .modules.smc import effective_sample_size
         from .modules.synthetic.precompute import DR_MEAN_FRAC
 
         samples, weights = self.posterior()
 
         stats = ps.weighted_stats(samples, weights, self.bounds)
-        gap = stats.pop("gap")
-        # Posterior mass close to the limits of the priors
-        edge_low, edge_high = ps.edge_fractions(samples, weights, self.bounds)
-        stats |= {"edge_low": edge_low, "edge_high": edge_high}
-        summ = {
+        gap, split, split_at = (stats.pop(k) for k in ("gap", "split", "split_at"))
+        summ: dict[str, dict] = {
             stat: dict(zip(self.names, map(float, vals)))
             for stat, vals in stats.items()
         }
-        ps.warn_mode_gaps(self.names, gap, summ["median"], summ["mode"])
+        ps.warn_mode_gaps(
+            self.names, gap, split, split_at, summ["median"], summ["mode"]
+        )
+        # Posterior piled up against a limit of its prior. The valid ranges of the
+        # parameters (the isochrone grid for met, loga) tell which limits are checked
+        edge_low, edge_high = ps.edge_fractions(samples, weights, self.bounds)
+        valid_lo, valid_hi = self._engine._bounds
+        valid = np.array(
+            [
+                [valid_lo[FULL_PARAMS.index(k)], valid_hi[FULL_PARAMS.index(k)]]
+                for k in self.names
+            ]
+        )
+        ps.warn_edges(self.names, edge_low, edge_high, self.bounds, valid)
 
         def par_samples(par: str) -> np.ndarray:
             """Posterior samples of a parameter, or its fixed value if not fitted"""
@@ -677,15 +687,12 @@ class Sampler:
         A_stats = ps.weighted_stats(
             A_mean[:, None], weights, np.array([[-np.inf, np.inf]])
         )
-        A_stats.pop("gap")
+        for k in ("gap", "split", "split_at"):
+            A_stats.pop(k)
         summ["A_mean"] = {stat: float(vals[0]) for stat, vals in A_stats.items()}
 
         summ["diagnostics"] = {
-            "ess": effective_sample_size(weights),
             "ess_unique": ps.ess_unique(samples, weights),
-            "accept": float(self._smc.current["accept"]),
-            "steps": float(self._smc.current["steps"]),
-            "no_overlap_frac": self._n_lnl_no_overlap / max(self._n_lnl, 1),
             "D": self.D,
             "D_std": self.D_std,
         }
