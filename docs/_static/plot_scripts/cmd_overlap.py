@@ -4,8 +4,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from matplotlib.colors import to_rgba
-from matplotlib.patches import Ellipse
 
+# from matplotlib.patches import Ellipse
 import asteca
 
 # Fitted parameters of the observed cluster (asteca.Sampler medians, from the
@@ -15,10 +15,6 @@ BEST = {"met": 0.019, "loga": 8.064, "dm": 8.220, "Av": 0.414}
 DM_WRONG = 0.5
 # Distance modulus offsets of the right panel
 DM_OFFSETS = np.linspace(-1, 1, 21)
-# Sizes of the random subsamples of the observed cluster, and number of subsamples
-# drawn for each size (the full cluster is also used)
-N_SUB = (50, 200)
-N_REP = 30
 # Default kernel widths of Synthetic.cmd_overlap()
 H_MAG, H_COL = 0.3, 0.075
 
@@ -53,28 +49,13 @@ def main():
         synth = synthcl.generate(params)
         cmds.append((synth[0], synth[1], D, D_std))
 
-    # D versus the distance modulus offset, for random subsamples of the observed
-    # cluster. Each subsample gets its own seed: with a shared seed the small
-    # subsamples would all be compared with (nearly) the same synthetic stars
-    rng = np.random.default_rng(1234)
-    curves = {}
-    for N in (len(obs_df), *N_SUB):
-        n_rep = N_REP if N < len(obs_df) else 1
-        D_arr = np.zeros((n_rep, len(DM_OFFSETS)))
-        for r in range(n_rep):
-            if N < len(obs_df):
-                idx = rng.choice(len(obs_df), N, replace=False)
-                synthcl = asteca.Synthetic(
-                    isochs, seed=int(rng.integers(100000)), verbose=0
-                )
-                synthcl.calibrate(make_cluster(obs_df.iloc[idx]))
-            for j, ddm in enumerate(DM_OFFSETS):
-                params = BEST | {"dm": BEST["dm"] + ddm}
-                D_arr[r, j] = synthcl.cmd_overlap(params)[0]
-        curves[N] = D_arr
-        print(f"N={N} done")
+    # D and D_std versus the distance modulus offset, for the observed cluster
+    curve = np.array(
+        [synthcl.cmd_overlap(BEST | {"dm": BEST["dm"] + ddm}) for ddm in DM_OFFSETS]
+    )
+    print(f"D_std range: {curve[:, 1].min():.4f}-{curve[:, 1].max():.4f}")
 
-    mplot(obs_df, cmds, curves)
+    mplot(obs_df, cmds, curve)
 
 
 def make_cluster(df):
@@ -87,7 +68,7 @@ def make_cluster(df):
     )
 
 
-def mplot(obs_df, cmds, curves):
+def mplot(obs_df, cmds, curve):
     fig, axs = plt.subplots(1, 3, figsize=(15, 5))
 
     titles = ("Fitted parameters", f"Fitted parameters, dm + {DM_WRONG}")
@@ -110,18 +91,18 @@ def mplot(obs_df, cmds, curves):
             lw=0.15,
             label=f"Synthetic, N={len(mag)}",
         )
-        # Kernel widths: the scale at which the two CMDs are compared
-        ax.add_patch(
-            Ellipse(
-                (2.4, 10.0),
-                2 * H_COL,
-                2 * H_MAG,
-                fc="none",
-                ec="k",
-                lw=1.2,
-            )
-        )
-        ax.text(2.4, 9.45, r"$(h_C, h_G)$", ha="center", va="bottom")
+        # # Kernel widths: the scale at which the two CMDs are compared
+        # ax.add_patch(
+        #     Ellipse(
+        #         (2.4, 10.0),
+        #         2 * H_COL,
+        #         2 * H_MAG,
+        #         fc="none",
+        #         ec="k",
+        #         lw=1.2,
+        #     )
+        # )
+        # ax.text(2.4, 9.45, r"$(h_C, h_M)$", ha="center", va="bottom")
         ax.set_title(f"{title}\n$D={D:.3f}$, $D_{{std}}={D_std:.3f}$")
         ax.set_xlabel("$G_{BP}-G_{RP}$")
         ax.set_xlim(-0.2, 3.0)
@@ -131,25 +112,13 @@ def mplot(obs_df, cmds, curves):
 
     # D versus the distance modulus offset
     ax = axs[2]
-    for i, N in enumerate(sorted(curves)):
-        D_arr = curves[N]
-        mean = D_arr.mean(0)
-        ax.plot(DM_OFFSETS, mean, c=f"C{i}", marker="o", ms=4, label=f"N={N}")
-        if len(D_arr) > 1:
-            ax.fill_between(
-                DM_OFFSETS,
-                mean - D_arr.std(0),
-                mean + D_arr.std(0),
-                color=f"C{i}",
-                alpha=0.2,
-                lw=0,
-            )
+    ax.plot(DM_OFFSETS, curve[:, 0], c="C0", marker="o", ms=4, label="$D$")
     ax.axhline(0.25, c="k", ls="--", lw=1, label="$D=0.25$")
     ax.axhline(0, c="grey", ls=":", lw=1)
     ax.axvline(DM_WRONG, c="grey", ls=":", lw=1)
     ax.set_xlabel(r"$\Delta\,$dm")
     ax.set_ylabel("$D$")
-    ax.set_title("Observed cluster subsamples")
+    ax.set_title("$D$ versus the distance modulus offset")
     ax.legend(loc="upper center")
 
     fig.tight_layout()
