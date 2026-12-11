@@ -1,5 +1,7 @@
 import tomllib
 
+from sphinx.pycode import ModuleAnalyzer
+
 # -- Project information -----------------------------------------------------
 project = "ASteCA"
 copyright = "2024-2026, Gabriel I Perren"
@@ -43,14 +45,44 @@ extensions = [
     "IPython.sphinxext.ipython_console_highlighting",
     "sphinx.ext.mathjax",
     "sphinx_inline_tabs",
-    "sphinx_automodapi.automodapi",
+    "sphinx.ext.autodoc",
+    "sphinx.ext.autosummary",
 ]
 
 # MyST: render '$...$' and '$$...$$' as math in the notebooks and Markdown files
 myst_enable_extensions = ["dollarmath", "amsmath"]
 
-#  automodapi
-automodapi_toctreedirnm = "build/api"
+# autosummary: one page per class, generated into 'build/api' from the
+# '_templates/autosummary/class.rst' template
+templates_path = ["_templates"]
+# Methods listed first, in this order, on a class page (the rest follow alphabetically)
+autosummary_context = {
+    "method_order": {
+        "Sampler": ["run", "summary", "posterior"],
+        "Synthetic": [
+            "calibrate",
+            "generate",
+            "cluster_properties",
+            "get_isochrone",
+            "cmd_overlap",
+        ],
+    }
+}
+
+
+# autodoc shows the signatures of '@overload' stubs instead of the implementation's
+# (e.g. three for 'Synthetic.generate'). Hide asteca's stubs from autodoc so each
+# method shows its single implementation signature; type checkers still see them.
+_analyze = ModuleAnalyzer.analyze
+
+
+def _analyze_no_overloads(self: ModuleAnalyzer) -> None:
+    _analyze(self)
+    if self.modname.split(".")[0] == "asteca":
+        self.overloads = {}
+
+
+ModuleAnalyzer.analyze = _analyze_no_overloads
 
 # https://myst-nb.readthedocs.io/en/v0.12.2/use/execute.html
 # nb_execution_mode = "auto"
@@ -60,7 +92,7 @@ nb_execution_mode = "off"
 
 # Ignore the output of local builds into 'docs/build/' (otherwise their copies of the
 # notebooks produce duplicate labels). 'build/api' is not excluded: it holds the
-# 'automodapi' pages. Deprecated notebooks, kept in the repository but not built:
+# 'autosummary' pages. Deprecated notebooks, kept in the repository but not built:
 # paramfit_pocomc
 exclude_patterns = [
     "build/html",

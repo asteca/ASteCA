@@ -9,6 +9,17 @@ understand how to interact with the package, including the available classes, me
 and their respective arguments.
 
 
-.. automodapi:: asteca
-    :no-inheritance-diagram:
-    :no-heading:
+.. py:module:: asteca
+.. currentmodule:: asteca
+
+Classes
+*******
+
+.. autosummary::
+    :toctree: ../build/api
+    :template: autosummary/class.rst
+
+    Isochrones
+    Cluster
+    Synthetic
+    Sampler
