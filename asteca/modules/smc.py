@@ -480,6 +480,8 @@ class PersistentSMC:
         else:
             # Capped: past ~60 iterations the midpoint no longer changes
             converged = False
+            # Overwritten in the first iteration (binds them for type checkers)
+            beta, ess_est = beta_min, ess_prev
             for _ in range(BISECT_MAX_ITER):
                 beta = (beta_max + beta_min) * 0.5
                 _, ess_est = weights_and_ess(beta)
