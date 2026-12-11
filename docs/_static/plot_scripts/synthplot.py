@@ -29,8 +29,8 @@ def main():
     params = {
         "met": 0.0152,
         "loga": 8.0,
-        "alpha": 0.0,
-        "beta": 1.0,
+        "bf_min": 0.0,
+        "bf_amp": 1.0,
         "Rv": 3.1,
         "DR": 0.0,
         "Av": 0.1,

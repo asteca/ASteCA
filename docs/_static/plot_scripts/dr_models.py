@@ -320,7 +320,7 @@ def plot_cmd():
         color=("G_BPmag", "G_RPmag"),
         verbose=0,
     )
-    p0 = {"loga": 9.0, "met": 0.0152, "alpha": 0.0, "beta": 0.0, "dm": 9.0}
+    p0 = {"loga": 9.0, "met": 0.0152, "bf_min": 0.0, "bf_amp": 0.0, "dm": 9.0}
     Av, DR = 0.5, 1.0
     m_int, _, m_fg, _ = f_moments()
     panels = (

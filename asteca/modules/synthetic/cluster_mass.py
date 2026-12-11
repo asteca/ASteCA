@@ -343,11 +343,11 @@ def companion_mass(m1: np.ndarray, mass_info: dict) -> np.ndarray:
     :return: Expected companion masses.
     :rtype: np.ndarray
     """
-    alpha, beta = mass_info["alpha"], mass_info["beta"]
-    if (alpha == 0.0 and beta == 0.0) or m1.size == 0:
+    bf_min, bf_amp = mass_info["bf_min"], mass_info["bf_amp"]
+    if (bf_min == 0.0 and bf_amp == 0.0) or m1.size == 0:
         return np.zeros(m1.size)
 
-    b_p = np.clip(alpha + beta / (1.0 + 1.4 / m1), 0.0, 1.0)
+    b_p = np.clip(bf_min + bf_amp / (1.0 + 1.4 / m1), 0.0, 1.0)
     q = mean_mass_ratio(m1, mass_info["q_dist"])
 
     return b_p * q * m1

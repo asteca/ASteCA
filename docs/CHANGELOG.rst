@@ -96,7 +96,11 @@ jump to 0.8.0. The most important changes are:
   PARSEC and MIST grids the new turn-off is the bluest main sequence point for >98%
   of the isochrones with ``log(age)>=7``. On 100 UCC clusters the turn-off moved up to
   ~1 mag brighter (median 0.05 mag), with nearly unchanged numbers of BSSs
-- Generating a synthetic cluster with a negative ``alpha, beta, Av, DR, dm`` or with
+- The binary fraction parameters ``alpha, beta`` were renamed to ``bf_min, bf_amp``
+  (**breaking change**): ``bf_min`` is the binary fraction of the lowest masses and
+  ``bf_amp`` its rise towards high masses. Same equation and default values
+  (``0.09, 0.94``)
+- Generating a synthetic cluster with a negative ``bf_min, bf_amp, Av, DR, dm`` or with
   ``Rv <= 0`` now raises a ``ValueError`` (as ``met, loga`` outside of the isochrones'
   ranges already did)
 - ``Synthetic.get_models()`` (and the estimation of BSSs masses) now samples each

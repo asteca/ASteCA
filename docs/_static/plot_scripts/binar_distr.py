@@ -5,8 +5,8 @@ import numpy as np
 def main():
     """
     Plot the multiplicity fraction of Offner et al. (2023) and the function used by
-    ASteCA to assign mass-dependent binary probabilities (with the default alpha and
-    beta values), for the documentation. See fit_alpha_beta() for the fit of these
+    ASteCA to assign mass-dependent binary probabilities (with the default bf_min and
+    bf_amp values), for the documentation. See fit_alpha_beta() for the fit of these
     values.
     """
     # Same style as the plots in the tutorials
@@ -71,7 +71,7 @@ def main():
         label="Offner et al. (2023)",
         zorder=4,
     )
-    ax.plot(x, y, "--k", label=r"$\alpha=0.09;\;\beta=0.94$")
+    ax.plot(x, y, "--k", label=r"$b_{min}=0.09;\;b_{amp}=0.94$")
 
     ax.set_ylim(0, 1)
     ax.set_xscale("log")

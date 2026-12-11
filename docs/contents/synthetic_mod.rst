@@ -450,7 +450,7 @@ fundamental parameters to the :py:meth:`asteca.Synthetic.generate` method.
 extrinsic cluster characteristics:
 
 - :ref:`intrinsic_parameters`: metallicity (``met``), age (``loga``), and binarity
-  (``alpha, beta``)
+  (``bf_min, bf_amp``)
 - :ref:`extrinsic_parameters`: distance modulus (``dm``) and extinction related parameters
   (extinction ``Av``, differential reddening ``DR``, ratio of total to selective
   extinction ``Rv``)
@@ -470,8 +470,8 @@ cluster is shown below, fed to a previously defined :obj:`synthcl` object:
     params = {
         "met": 0.0152,
         "loga": 8.0,
-        "alpha": 0.0,
-        "beta": 1.0,
+        "bf_min": 0.0,
+        "bf_amp": 1.0,
         "Rv": 3.1,
         "DR": 0.0,
         "Av": 0.1,
@@ -514,7 +514,7 @@ Intrinsic parameters
 
 The intrinsic parameters required to generate a synthetic stellar cluster are:
 metallicity (``met``), age (``loga``), and total fraction of binary systems (controlled
-by two parameters: ``alpha, beta``).
+by two parameters: ``bf_min, bf_amp``).
 
 The metallicity can be modeled either as ``z`` or (logarithmic) ``FeH`` as
 explained in the section :ref:`isochrones_module`. The age is always
@@ -523,29 +523,32 @@ age are inherited from the theoretical isochrone(s) loaded in the
 :py:class:`asteca.Isochrones` object.
 
 The fraction of binary systems in a synthetic cluster is determined by **ASteCA**
-through  the ``alpha, beta`` parameters in the equation:
+through the ``bf_min, bf_amp`` parameters in the equation:
 
 .. math::
 
-    P_b(m_1) = \alpha + \beta \times \frac{m_1}{(1.4+m_1)}
+    P_b(m_1) = b_{min} + b_{amp} \times \frac{m_1}{(1.4+m_1)}
 
 where :math:`P_b(m_1)` is the probability that a star of (primary) mass :math:`m_1` is
-part of a binary system. This equation comes from fitting the multiplicity fraction
+part of a binary system (clipped to ``[0, 1]``). ``bf_min`` is the binary fraction of
+the lowest masses (:math:`m_1 \to 0`), and ``bf_amp`` is how much it rises towards
+high masses: the fraction reaches ``bf_min + bf_amp / 2`` at :math:`m_1=1.4\,M_{\odot}`
+and tends to ``bf_min + bf_amp`` for large masses. This equation comes from fitting the multiplicity fraction
 presented in `Offner et al. (2023)`_ (see their Fig. 1 and Table 1). The multiplicity
 fraction values in this work are primary mass dependent, meaning that larger masses
 have much larger probabilities of being part of a binary (or higher order) system than
 low mass stars.
 
-The values ``alpha=0.09, beta=0.94`` produce a very reasonable fit to this multiplicity
+The values ``bf_min=0.09, bf_amp=0.94`` produce a very reasonable fit to this multiplicity
 fraction distribution:
 
 .. figure:: ../_static/binar_distr.webp
     :scale: 35%
     :align: center
 
-These are thus suggested as fixed values for the ``alpha, beta`` parameters. The user
+These are thus suggested as fixed values for the ``bf_min, bf_amp`` parameters. The user
 can of course choose to fit either or both of them, or fix them to different values. For
-example, fixing ``alpha=0.5, beta=0.0`` would produce a synthetic cluster with
+example, fixing ``bf_min=0.5, bf_amp=0.0`` would produce a synthetic cluster with
 approximately 50% of binary systems, distributed uniformly across masses 
 (i.e.: not primary mass dependent).
 
@@ -876,9 +879,9 @@ Cluster binary fraction and BSSs
 **Binary fraction**
 
 The generation of synthetic binary systems is handled through the
-``alpha, beta`` parameters as explained in :ref:`intrinsic_parameters`.
+``bf_min, bf_amp`` parameters as explained in :ref:`intrinsic_parameters`.
 These parameters can be fixed to given values (e.g.:
-``alpha=0.09, beta=0.94`` to mimic the Offner et al. (2023) multiplicity fraction
+``bf_min=0.09, bf_amp=0.94`` to mimic the Offner et al. (2023) multiplicity fraction
 distribution), or they can be fitted, to obtain values that more closely match the
 observed cluster's binary system distribution.
 
@@ -902,7 +905,7 @@ stars.
 .. important::
 
     The binary fraction mostly reflects the binary fraction of the models, which
-    ``alpha`` and ``beta`` set. If these parameters are fixed rather than fitted,
+    ``bf_min`` and ``bf_amp`` set. If these parameters are fixed rather than fitted,
     ``binar_fr`` largely repeats that assumption. It is a real measurement only when
     both parameters are fitted.
 

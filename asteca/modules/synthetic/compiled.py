@@ -174,7 +174,7 @@ if _HAS_NUMBA:
             N_synth,
         ) = model
         # p[6] (Rv) is only used by the CCMO extinction law
-        met, loga, alpha, beta, av, dr, dm = p[0], p[1], p[2], p[3], p[4], p[5], p[7]
+        met, loga, bf_min, bf_amp, av, dr, dm = p[0], p[1], p[2], p[3], p[4], p[5], p[7]
         N_rows = m_ini_idx + 2
 
         # generate.grid_box(): indexes of the (z, a) box
@@ -220,7 +220,7 @@ if _HAS_NUMBA:
                 m_ini_idx,
             )
 
-        binar_flag = not (alpha == 0.0 and beta == 0.0)
+        binar_flag = not (bf_min == 0.0 and bf_amp == 0.0)
 
         # apply_distance()
         isochrone[0] += dm
@@ -317,8 +317,8 @@ if _HAS_NUMBA:
                 isoch_mass[m_ini_idx + 1] = np.nan
             else:
                 _assign_binaries_nb(
-                    alpha,
-                    beta,
+                    bf_min,
+                    bf_amp,
                     m_ini_idx,
                     unif1,
                     q_pre,

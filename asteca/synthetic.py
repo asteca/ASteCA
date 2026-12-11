@@ -13,8 +13,8 @@ from .modules.warn import warn
 DEFAULT_PARAMS = {
     "met": 0.0152,
     "loga": 8.0,
-    "alpha": 0.09,
-    "beta": 0.94,
+    "bf_min": 0.09,
+    "bf_amp": 0.94,
     "Rv": 3.1,
     "DR": 0.0,
     "Av": 0.2,
@@ -61,8 +61,8 @@ class Synthetic:
             {
                 "met": 0.0152,
                 "loga": 8.0,
-                "alpha": 0.09,
-                "beta": 0.94,
+                "bf_min": 0.09,
+                "bf_amp": 0.94,
                 "Rv": 3.1,
                 "DR": 0.0,
                 "Av": 0.2,
@@ -470,7 +470,7 @@ class Synthetic:
 
         A ``ValueError`` is raised if a parameter is not recognized, if ``met`` or
         ``loga`` are outside of the ranges of the loaded isochrones, if any of
-        ``alpha, beta, Av, DR, dm`` is negative, if ``Rv<=0``, or if any value is
+        ``bf_min, bf_amp, Av, DR, dm`` is negative, if ``Rv<=0``, or if any value is
         ``nan`` (for any of the models if ``batch=True``). The same values are
         accepted with ``batch=True`` and ``batch=False``.
 
@@ -641,7 +641,7 @@ class Synthetic:
         ``N_models`` sets of parameters are sampled from a normal distribution with
         mean and STDDEV given by ``model`` and ``model_std``, truncated to the valid
         range of each parameter: the isochrones' ranges for ``met, loga``, ``>=0`` for
-        ``alpha, beta, Av, DR, dm``, and ``>0`` for ``Rv``. A synthetic cluster is
+        ``bf_min, bf_amp, Av, DR, dm``, and ``>0`` for ``Rv``. A synthetic cluster is
         generated for each set, and all the properties below are estimated from the
         same synthetic clusters. The random values of this method are drawn from a
         generator created from the ``seed`` attribute at each call: calls with the
@@ -668,7 +668,7 @@ class Synthetic:
           classified as binary systems by each sampled synthetic cluster (matched to
           a binary system and outside of its BSS region). Its spread includes the
           uncertainty in the fundamental parameters. It mostly reflects the binary
-          fraction of the models, set by ``alpha, beta``: it is a measurement only
+          fraction of the models, set by ``bf_min, bf_amp``: it is a measurement only
           if these parameters were fitted (see :ref:`cluster_bfr_bss`)
         - ``N_bss``: number of blue stragglers: the number of observed stars in the
           BSS region of each sampled synthetic cluster. Its spread includes the
@@ -824,7 +824,7 @@ class Synthetic:
         model_std = {k: 0 for k in self.def_params} | model_std
         self._print("\nGenerate synthetic models", 1)
         self._print("par            : mean +/ STDDEV", 2)
-        for k in ("met", "loga", "alpha", "beta", "Rv", "DR", "Av", "dm"):
+        for k in ("met", "loga", "bf_min", "bf_amp", "Rv", "DR", "Av", "dm"):
             self._print(
                 f"{k:<15}: {round(model[k], 4)} +/- {round(model_std[k], 4)}", 2
             )

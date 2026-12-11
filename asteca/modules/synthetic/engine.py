@@ -25,10 +25,10 @@ if TYPE_CHECKING:
     from .likelihood import Tremmel
 
 # Order of the full parameter vector of a model (see SynthEngine.validate_params())
-FULL_PARAMS = ("met", "loga", "alpha", "beta", "Av", "DR", "Rv", "dm")
+FULL_PARAMS = ("met", "loga", "bf_min", "bf_amp", "Av", "DR", "Rv", "dm")
 _FULL_PARAMS_SET = frozenset(FULL_PARAMS)
 # Order in which the parameters are checked (it defines which error is raised when
-# several parameters are invalid): met, loga, alpha, beta, Av, DR, dm, Rv
+# several parameters are invalid): met, loga, bf_min, bf_amp, Av, DR, dm, Rv
 _CHECK_ORDER = (0, 1, 2, 3, 4, 5, 7, 6)
 # Types accepted as single values by the fast path of SynthEngine.validate_params()
 _SCALARS = (int, float, np.integer, np.floating)
@@ -119,7 +119,7 @@ class SynthEngine:
 
         :raises ValueError: If a parameter is not recognized, if the arrays have
             different lengths or are not 1D, if (z, a) are outside of the isochrones'
-            ranges, if any of ``alpha, beta, Av, DR, dm`` is negative, if
+            ranges, if any of ``bf_min, bf_amp, Av, DR, dm`` is negative, if
             ``Rv <= 0``, or if any value is ``nan``
 
         :return: Array of shape ``(N_models, 8)``

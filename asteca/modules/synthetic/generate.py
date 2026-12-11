@@ -131,7 +131,7 @@ def synth_one(
     dr_frac = rand_floats["dr_frac"][dr_model]
     max_mag_syn, err_dist_synth, N_synth_stars = ctx.max_mag, ctx.err_dist, ctx.N_synth
 
-    met, loga, alpha, beta, av, dr, rv, dm = p.tolist()
+    met, loga, bf_min, bf_amp, av, dr, rv, dm = p.tolist()
     # Indexes of the (z, log(age)) box used for the isochrone averaging
     ml, mh, al, ah = grid_box(met_age_dict, met, loga)
     # If (z, a) are both fixed, use the single processed isochrone
@@ -156,7 +156,7 @@ def synth_one(
             ah,
         )
 
-    binar_flag = not (alpha == 0.0 and beta == 0.0)
+    binar_flag = not (bf_min == 0.0 and bf_amp == 0.0)
 
     # Move theoretical isochrone using the distance modulus
     isoch_moved = apply_distance(isochrone, dm)
@@ -245,8 +245,8 @@ def synth_one(
         # Assignment of binarity. The secondary of each binary system is
         # interpolated in the (full) isochrone moved by the distance modulus
         isoch_binar = assign_binaries(
-            alpha,
-            beta,
+            bf_min,
+            bf_amp,
             binar_flag,
             m_ini_idx,
             rand_floats["unif"][1],
@@ -377,7 +377,7 @@ def fill_mass_info(
     CDF at the limits of the mass range (``F_lo``, ``F_hi``) and at the largest
     mass of the isochrone (``F_alive``), the knots of the inverse CDF
     (``imf_knots``), the initial masses of the isochrone (``mass_row``), the
-    binary fraction parameters (``alpha``, ``beta``), and the tables of the
+    binary fraction parameters (``bf_min``, ``bf_amp``), and the tables of the
     mass-ratio distribution (``q_dist``, see :py:func:`precompute.mass_ratio_dist`)
 
     :param mass_info: Dictionary to fill
@@ -390,7 +390,7 @@ def fill_mass_info(
     :type out: SynthOut
     """
     m_ini_idx, N_synth_stars = ctx.m_ini_idx, ctx.N_synth
-    alpha, beta = p[2:4].tolist()
+    bf_min, bf_amp = p[2:4].tolist()
     # IMF node and grid node of the model (see synth_one())
     imf_u = imf_uniforms(ctx.rand_floats, out.node)
     imf_F = ctx.imf_cdf[out.m0, out.a0]
@@ -421,8 +421,8 @@ def fill_mass_info(
             "F_alive": float(imf_F[-1]),
             "imf_knots": ctx.imf_knots,
             "mass_row": mass_row.copy(),
-            "alpha": alpha,
-            "beta": beta,
+            "bf_min": bf_min,
+            "bf_amp": bf_amp,
             "q_dist": ctx.q_dist,
         }
     )
@@ -1495,8 +1495,8 @@ def interp_at_masses(
 
 
 def assign_binaries(
-    alpha: float,
-    beta: float,
+    bf_min: float,
+    bf_amp: float,
     binar_flag: bool,
     m_ini_idx: int,
     rand_unif_vals: np.ndarray,
@@ -1507,7 +1507,7 @@ def assign_binaries(
     """Select a fraction of stars to be binaries, and obtain the photometry of the
     binary systems.
 
-    Each star is a binary system with probability ``alpha + beta / (1 + 1.4 / m1)``
+    Each star is a binary system with probability ``bf_min + bf_amp / (1 + 1.4 / m1)``
     (Offner et al. 2023; Fig 1 (left), Table 1), with ``m1`` its (primary) mass. The
     mass ratio ``q`` of each binary system is obtained from its own uniform random
     value and its primary mass (see :py:func:`precompute.binary_tables`), and the
@@ -1521,10 +1521,10 @@ def assign_binaries(
     the compiled ``compiled.synth_one_nb()``), else a NumPy version with the same
     operations.
 
-    :param alpha: Alpha parameter for the binary fraction.
-    :type alpha: float
-    :param beta: Beta parameter for the binary fraction.
-    :type beta: float
+    :param bf_min: Binary fraction in the low-mass limit (m1 -> 0).
+    :type bf_min: float
+    :param bf_amp: Rise of the binary fraction from low to high masses.
+    :type bf_amp: float
     :param binar_flag: Flag to indicate if binarity is being used.
     :type binar_flag: bool
     :param m_ini_idx: Index of the initial mass.
@@ -1556,8 +1556,8 @@ def assign_binaries(
 
     if _HAS_NUMBA:
         _assign_binaries_nb(
-            alpha,
-            beta,
+            bf_min,
+            bf_amp,
             m_ini_idx,
             rand_unif_vals,
             q_pre,
@@ -1576,13 +1576,13 @@ def assign_binaries(
     m1 = isoch_mass[m_ini_idx]
 
     # Distribution of probability of binarity (multiplicity fraction) versus
-    # primary masses: alpha + beta / (1.0 + 1.4 / m1). Clipping to [0, 1] is not
+    # primary masses: bf_min + bf_amp / (1.0 + 1.4 / m1). Clipping to [0, 1] is not
     # needed: the probabilities are only compared with uniform random values in
     # [0, 1), so a value < 0 (> 1) gives the same result as 0 (1)
     b_p = 1.4 / m1
     b_p += 1.0
-    b_p = beta / b_p
-    b_p += alpha
+    b_p = bf_amp / b_p
+    b_p += bf_min
     b_idx = np.flatnonzero(b_p > rand_unif_vals[:Ns])
 
     # Secondary masses
@@ -1744,8 +1744,8 @@ if _HAS_NUMBA:
 
     @njit(cache=True)
     def _assign_binaries_nb(
-        alpha: float,
-        beta: float,
+        bf_min: float,
+        bf_amp: float,
         m_ini_idx: int,
         rand_unif_vals: np.ndarray,
         q_pre: np.ndarray,
@@ -1776,11 +1776,11 @@ if _HAS_NUMBA:
         mass_dep = e_tab.size > 0
         for j in range(isoch_mass.shape[1]):
             m1 = mass[j]
-            # alpha + beta / (1.0 + 1.4 / mass)
+            # bf_min + bf_amp / (1.0 + 1.4 / mass)
             b_p = 1.4 / m1
             b_p += 1.0
-            b_p = beta / b_p
-            b_p += alpha
+            b_p = bf_amp / b_p
+            b_p += bf_min
             if not b_p > rand_unif_vals[j]:
                 isoch_mass[m_ini_idx + 1, j] = np.nan
                 continue

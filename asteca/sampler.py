@@ -71,7 +71,7 @@ class Sampler:
         cluster via :py:meth:`asteca.Synthetic.calibrate`
     :type synthcl: Synthetic
     :param priors: Dictionary with the priors of the fitted parameters. The keys must
-        be parameters of the ``synthcl`` object (``met, loga, alpha, beta, Av, DR, Rv,
+        be parameters of the ``synthcl`` object (``met, loga, bf_min, bf_amp, Av, DR, Rv,
         dm``), and each value is either the ``(min, max)`` limits of a uniform prior,
         or ``(dist, min, max)``: a frozen ``scipy.stats`` continuous distribution
         truncated to ``[min, max]`` (and renormalized), e.g.:
