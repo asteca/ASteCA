@@ -242,9 +242,18 @@ class Sampler:
             # Few fitted parameters and few stars, see AUTO_FEW_PARAMS_FACTOR
             if len(self.names) <= AUTO_FEW_PARAMS_MAX and N <= AUTO_FEW_PARAMS_N:
                 temperature *= AUTO_FEW_PARAMS_FACTOR
+        # A finite number > 0: an infinite temperature would sample the prior, and a
+        # bool is not a number
+        if (
+            isinstance(temperature, (bool, np.bool_))
+            or not isinstance(temperature, (int, float, np.integer, np.floating))
+            or not (np.isfinite(temperature) and temperature > 0)
+        ):
+            raise ValueError(
+                "'temperature' must be a finite number larger than 0 or 'auto', got "
+                + f"{temperature!r}"
+            )
         self.temperature = float(temperature)
-        if not self.temperature > 0.0:
-            raise ValueError("'temperature' must be larger than 0")
         if self.n_active < 2 or self.n_effective < self.n_active:
             raise ValueError("Must have 'n_effective' >= 'n_active' >= 2")
 
@@ -288,7 +297,16 @@ class Sampler:
             self.n_threads,
         )
         lnl = np.asarray(lnl, dtype=float)
-        lnl[~np.isfinite(lnl)] = -np.inf
+        # The log-likelihood is finite by construction (models with no overlap get a
+        # 'no match' distance, see likelihood.Tremmel.log_lkl()): NaN or +inf values
+        # are a bug, not a zero likelihood
+        bad = np.isnan(lnl) | np.isposinf(lnl)
+        if np.any(bad):
+            i = int(np.argmax(bad))
+            raise ValueError(
+                f"The log-likelihood is {lnl[i]} for the parameters "
+                + f"{dict(zip(self.names, map(float, params_arr[i])))}"
+            )
         # Normalized distances 'd' (see likelihood.Tremmel.log_lkl()): 'd >= 1'
         # if no synthetic star falls in any bin of the observed Hess diagram, or
         # if the synthetic cluster is empty ('d = 10'). The small tolerance absorbs
