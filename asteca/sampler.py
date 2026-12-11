@@ -22,8 +22,22 @@ from .synthetic import Synthetic
 # of the likelihood. With the cloud-in-cell binning the same values give somewhat wider
 # intervals (68% coverage ~0.9 instead of ~0.83 on mock clusters with N>150); halving
 # them for N>150 matched the previous coverage on two of three sets of mocks but fell
-# to ~0.7 on the third, so they are kept
+# to ~0.7 on the third, so they are kept. With twice the number of Hess diagram bins
+# (see likelihood.hess_bin_edges) the posteriors are ~20% narrower and the 68% coverage
+# on mocks is 0.74 (N<=150), 0.84 (150-400) and 0.85 (N>400), still above 68%
 AUTO_TEMPERATURES = ((150, 1.0), (400, 2.0), (np.inf, 4.0))
+# With few fitted parameters and few stars the values above are multiplied by
+# AUTO_FEW_PARAMS_FACTOR: if at most AUTO_FEW_PARAMS_MAX parameters are fitted and
+# N <= AUTO_FEW_PARAMS_N. The values above were calibrated fitting ~5 parameters, whose
+# correlations (e.g.: age with distance, extinction and metallicity) widen the marginal
+# posteriors. Fixing the other parameters, even at their correct values, halves the
+# width of the age posterior while its error stays the same: on mocks with N<=150 the
+# 68% coverage of the age fell to ~0.5 with 1-2 fitted parameters (0.83 with 5). A
+# temperature of 2 restored it (0.65-0.69, 95% coverage 0.99) with the same errors.
+# Fits with 3 or more parameters, and with 1-2 parameters for N>150, were covered
+AUTO_FEW_PARAMS_MAX = 2
+AUTO_FEW_PARAMS_N = 150
+AUTO_FEW_PARAMS_FACTOR = 2.0
 
 
 class Sampler:
@@ -76,7 +90,8 @@ class Sampler:
         ``N_stars_obs`` shown by :py:meth:`asteca.Synthetic.calibrate`): ``1`` for
         ``N<=150``, ``2`` for
         ``N<=400``, and ``4`` above. These values are multiplied by the number of
-        colors (i.e.: doubled if a second color is defined)
+        colors (i.e.: doubled if a second color is defined), and doubled if at most
+        two parameters are fitted and ``N<=150`` (see :ref:`sampler_temperature`)
     :type temperature: float | str
     :param n_effective: Target effective sample size used to select the next
         inverse temperature in each iteration. It is adjusted during the run based
@@ -224,6 +239,9 @@ class Sampler:
             # One Hess diagram per color in the likelihood, see AUTO_TEMPERATURES
             N_colors = sum(c is not None for c in obs.colors)
             temperature = N_colors * next(t for n, t in AUTO_TEMPERATURES if N <= n)
+            # Few fitted parameters and few stars, see AUTO_FEW_PARAMS_FACTOR
+            if len(self.names) <= AUTO_FEW_PARAMS_MAX and N <= AUTO_FEW_PARAMS_N:
+                temperature *= AUTO_FEW_PARAMS_FACTOR
         self.temperature = float(temperature)
         if not self.temperature > 0.0:
             raise ValueError("'temperature' must be larger than 0")

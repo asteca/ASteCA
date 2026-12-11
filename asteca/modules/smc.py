@@ -133,6 +133,16 @@ SQRTEPS = float(np.sqrt(np.finfo(np.float64).eps))
 # Target probability that a walker with the mean acceptance rate is never moved, used
 # to set the minimum number of steps of the MCMC moves (see the module's docstring)
 UNMOVED_TARGET = 0.05
+# Maximum number of steps of the MCMC moves, in units of n_steps = max(1, n_dim // 2):
+# 10 * n_steps (pocoMC's default), i.e. 10, 20 and 30 steps for 1-3, 4-5 and 6-7
+# parameters. Raising it to 40 or 60 for 5 parameters did not change the posteriors of
+# mock clusters with N>400.
+MAX_STEPS_FACTOR = 10
+# Hard limit on the number of steps of the moves, in units of the maximum number of
+# steps: the minimum number of steps (see UNMOVED_TARGET) can exceed the maximum, and
+# is applied up to this limit, i.e. for mean acceptance rates down to ~0.095, ~0.049
+# and ~0.033 for 1-3, 4-5 and 6-7 parameters. Below them the move ends here
+CAP_STEPS_FACTOR = 3
 # Maximum number of iterations at beta=1 per call to run(), while the ESS of the
 # distinct points is below n_total
 DISTINCT_MAX_ITERS = 40
@@ -150,6 +160,15 @@ T_FIT_TOL = 1e-4
 # the size of that step in units of the fitted Student-t scale
 LOCAL_PROB = 0.25
 LOCAL_SCALE = 0.2
+# Reference step size of the MCMC moves, OPT_SCALE / sqrt(n_dim), and target acceptance
+# rate of the step size adaptation: the optimal scaling of random-walk Metropolis for
+# Gaussian targets in high dimensions (Roberts, Gelman & Gilks 1997), as in pocoMC
+OPT_SCALE = 2.38
+TARGET_ACCEPT = 0.234
+# Largest step size of the pCN steps: u' = mu + sqrt(1 - sigma^2) * (u - mu) + ...
+# needs sigma < 1. For n_dim <= 5 the reference step size (>= 1.06) is above it, and
+# every move starts at this value
+SIGMA_MAX = 0.99
 # Smallest step size of the pCN steps (pocoMC reflects negative values with abs())
 SIGMA_MIN = 1e-3
 # Maximum number of bisection iterations in the choice of the next inverse temperature
@@ -235,10 +254,10 @@ class PersistentSMC:
         # pocoMC uses n_dim // 2, which is 0 for a single parameter: every move would
         # then end after one step, and the minimum number of steps would never apply
         self.n_steps = max(1, int(self.n_dim // 2))
-        self.n_max_steps = 10 * self.n_steps
+        self.n_max_steps = MAX_STEPS_FACTOR * self.n_steps
         # Hard limit on the number of steps of the moves, whose minimum number of steps
         # can exceed n_max_steps
-        self.n_cap_steps = 3 * self.n_max_steps
+        self.n_cap_steps = CAP_STEPS_FACTOR * self.n_max_steps
         # Number of prior samples drawn in the warm-up
         self.n_prior = int(
             2 * max(self.n_effective // self.n_active, 1) * self.n_active
@@ -251,8 +270,13 @@ class PersistentSMC:
             / self.n_active
         )
 
-        # Step size of the pCN steps
-        self.proposal_scale = 2.38 / self.n_dim**0.5
+        # Reference step size of the MCMC moves (fixed): the upper limit of the step
+        # size adaptation (with SIGMA_MAX), the scale of the plateau test of the
+        # moves, and the unit of the 'efficiency' diagnostic
+        self.scale_ref = OPT_SCALE / self.n_dim**0.5
+        # Step size of the pCN steps: the initial step size of the next move. Starts at
+        # scale_ref, and is replaced after each move by the step size adapted in it
+        self.proposal_scale = self.scale_ref
 
         # Probit + affine reparameterization (fitted on the prior samples)
         self.scaler = Reparameterize(self.low, self.high)
@@ -528,7 +552,7 @@ class PersistentSMC:
         results = self._move()
         for key in ("u", "x", "logdetj", "logl", "logp"):
             self.current[key] = results[key]
-        self.current["efficiency"] = results["efficiency"] / (2.38 / self.n_dim**0.5)
+        self.current["efficiency"] = results["efficiency"] / self.scale_ref
         self.current["steps"] = results["steps"]
         self.current["accept"] = results["accept"]
         self.calls += results["calls"]
@@ -542,7 +566,7 @@ class PersistentSMC:
         beta = cur["beta"]
         geo = self.geometry
         kernel = (beta, geo.t_mean, geo.t_inv, geo.t_chol, geo.t_nu)
-        sigma = min(self.proposal_scale, 0.99)
+        sigma = min(self.proposal_scale, SIGMA_MAX)
         # Walkers that are moved
         state = {k: cur[k].copy() for k in _STATE_KEYS}
 
@@ -561,10 +585,11 @@ class PersistentSMC:
         self, state: dict, kernel: tuple, sigma: float
     ) -> tuple[int, float, float, int]:
         """Adaptive MCMC move of the walkers in ``state`` (updated in place): the
-        step size is adapted towards an acceptance rate of 0.234 (with a floor of
-        :py:data:`SIGMA_MIN`), and the move ends once the mean log-density of the
-        target in the transformed space, ``beta * logl + logp + logdetj``
-        (:py:func:`_plateau_stat`), has not increased for long enough, or after
+        step size is adapted towards an acceptance rate of :py:data:`TARGET_ACCEPT`
+        (between :py:data:`SIGMA_MIN` and ``min(scale_ref, SIGMA_MAX)``), and the move
+        ends once the mean log-density of the target in the transformed space,
+        ``beta * logl + logp + logdetj`` (:py:func:`_plateau_stat`), has not increased
+        for long enough, or after
         ``n_max_steps`` steps (pocoMC), but not before the minimum number of steps of
         :py:func:`_min_steps` for the mean acceptance rate of the steps so far (up to
         ``n_cap_steps`` steps).
@@ -581,7 +606,6 @@ class PersistentSMC:
         :rtype: tuple[int, float, float, int]
         """
         beta = kernel[0]
-        n_dim = state["x"].shape[1]
         n_calls = 0
         alpha_means = []
         logp2_val = _plateau_stat(state, beta)
@@ -592,12 +616,12 @@ class PersistentSMC:
             n_calls += calls
             alpha_means.append(float(np.mean(alpha)))
 
-            # Adapt the scale towards an acceptance rate of 0.234 (diminishing
-            # adaptation), between SIGMA_MIN and min(2.38 / sqrt(dim), 0.99)
+            # Adapt the scale towards an acceptance rate of TARGET_ACCEPT (diminishing
+            # adaptation), between SIGMA_MIN and min(scale_ref, SIGMA_MAX)
             sigma = np.maximum(
                 np.minimum(
-                    sigma + 1 / (i + 1) ** 0.75 * (np.mean(alpha) - 0.234),
-                    np.minimum(2.38 / n_dim**0.5, 0.99),
+                    sigma + 1 / (i + 1) ** 0.75 * (np.mean(alpha) - TARGET_ACCEPT),
+                    np.minimum(self.scale_ref, SIGMA_MAX),
                 ),
                 SIGMA_MIN,
             )
@@ -610,7 +634,7 @@ class PersistentSMC:
                 logp2_val = logp2_val_new
             else:
                 cnt += 1
-                if cnt >= self.n_steps * ((2.38 / n_dim**0.5) / sigma) ** 2.0:
+                if cnt >= self.n_steps * (self.scale_ref / sigma) ** 2.0:
                     plateau = True
 
             # Minimum number of steps for the mean acceptance rate so far
@@ -645,7 +669,7 @@ class PersistentSMC:
         beta, mu, inv_scale, chol_scale, nu = kernel
         u, x = state["u"], state["x"]
         logdetj, logl, logp = state["logdetj"], state["logl"], state["logp"]
-        n_walkers, n_dim = x.shape
+        n_walkers = x.shape[0]
 
         diff = u - mu
         # Mahalanobis distances of the current points
@@ -653,7 +677,7 @@ class PersistentSMC:
         # Scale of each walker's pCN step, s ~ InvGamma(nu/2, nu/2), drawn
         # independently of its position
         s = 1.0 / self.rng.gamma(nu / 2, 2.0 / nu, size=n_walkers)
-        z = self.rng.randn(n_walkers, n_dim) @ chol_scale.T
+        z = self.rng.randn(n_walkers, self.n_dim) @ chol_scale.T
         # pCN proposals, reversible with respect to N(mu, s * scale)
         u_prime = mu + (1.0 - sigma**2) ** 0.5 * diff + sigma * np.sqrt(s)[:, None] * z
         # Walkers that make a local random-walk step instead (symmetric proposal)

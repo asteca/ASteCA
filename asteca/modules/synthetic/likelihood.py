@@ -19,13 +19,20 @@ _GRID_STEP = 0.2
 # The kernel exp(-d^2/4) is truncated at d=7 in each dimension (k<5e-6)
 _GRID_KERNEL_CUT = 7.0
 
+# Number of bins per axis of the Hess diagram, in units of the number of bin edges
+# given by Knuth's rule. Knuth's rule is too coarse for CMDs: on mock clusters
+# twice its count reduced the mean errors of the fitted parameters at all N,
+# while 3x and 4x were worse than 2x
+_KNUTH_FACTOR = 2
+
 
 def hess_bin_edges(mag: np.ndarray, colors: list[np.ndarray]) -> tuple[list, list]:
     """Calculate bin edges for the Hess diagram.
 
-    The number of bins in magnitude and in each color is the number of bin edges
-    given by Knuth's rule (see ``astropy.stats.calculate_bin_edges``), i.e.: one
-    more than the number of bins of the rule, and the bins span the observed range.
+    The number of bins in magnitude and in each color is twice the number of bin
+    edges given by Knuth's rule (see ``astropy.stats.calculate_bin_edges``), i.e.:
+    twice one more than the number of bins of the rule. The bins have equal widths
+    and span the observed range.
 
     :param mag: Array of magnitudes.
     :type mag: np.ndarray
@@ -47,7 +54,7 @@ def hess_bin_edges(mag: np.ndarray, colors: list[np.ndarray]) -> tuple[list, lis
         # Add a small buffer to the edges to rejecting stars on the edges when
         # generating the Hess diagram
         ranges.append([be[0] - 0.001, be[-1] + 0.001])
-        Nbins.append(len(be))
+        Nbins.append(_KNUTH_FACTOR * len(be))
 
     return ranges, Nbins
 
