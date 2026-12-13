@@ -121,7 +121,7 @@ Extra arguments
 
 There are a few more arguments that can be modified when loading the
 :py:class:`asteca.Isochrones` class. These are:
-``color2, color2_effl, z_to_FeH, parsec_rm_stages, column_names``.
+``color2, color2_effl, z_to_FeH, parsec_rm_stages``.
 
 The ``color2`` argument defines an optional second color, with the same format as
 ``color`` (two filter names, in the order used to compute the color). Its effective
@@ -173,12 +173,9 @@ The ``parsec_rm_stages`` affects PARSEC isochrones only. Is set to ``9.0`` by de
 and it indicates that the `post_AGB` stage (``label=9``) should be removed. This is
 because this stage is still `"in preparation" <https://stev.oapd.inaf.it/cmd/faq.html>`_
 
-Finally, the ``column_names`` argument is an internal dictionary that should only be
-manually passed if the :py:class:`Isochrones <asteca.Isochrones>` class fails to parse
-the column names of the isochrones files. Please
-`contact me <mailto:gabrielperren@gmail.com>`_ if you have any
-issues with the loading process of the theoretical isochrones and need to modify
-this argument.
+Please `contact me <mailto:gabrielperren@gmail.com>`_ if you have any issues with the
+loading process of the theoretical isochrones (e.g.: if an isochrone service changes
+the format of its files).
 
 The user can refer to :py:class:`asteca.Isochrones` for detailed information on each
 of these arguments.

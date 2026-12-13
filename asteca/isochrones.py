@@ -50,17 +50,6 @@ class Isochrones:
         set to ``9.0`` by default which corresponds to the *post_AGB* stage still
         "`in preparation <http://stev.oapd.inaf.it/cmd/faq.html>`__"
     :type parsec_rm_stages: float
-    :param column_names: Column names for the initial mass, metallicity, age, and EEP
-        (Equivalent Evolutionary Point) for the photometric system's isochrones files.
-        All four keys are required, with ``eep_col`` set to ``None`` for isochrones
-        with no EEPs. Example for PARSEC:
-        ``{"mass_col": "Mini", "met_col": "Zini", "age_col": "logAge", "eep_col": None}``.
-        This dictionary is defined internally in **ASteCA** and should only be given
-        by the user if the isochrone service changes its format and the
-        :py:class:`Isochrones` class fails to load the files. For MIST (``met_col``)
-        and BASTI (``met_col, age_col``) these are the labels of the values in the
-        files' headers, not column names
-    :type column_names: dict | None
     :param verbose: Verbose level. A value of ``0`` hides all output
     :type verbose: int
 
@@ -68,6 +57,19 @@ class Isochrones:
         or there are missing required attributes
     :raises FileNotFoundError: If no files are found in ``isochs_path``
     """
+
+    # Private (not part of the public API): column names of the initial mass,
+    # metallicity, age and EEP (Equivalent Evolutionary Point) in the isochrone
+    # files. If None (default), the names defined internally for each model are used
+    # (isochrone_loader.PHOT_SYSTS_DATA). Only needed if an isochrone service changes
+    # the format of its files; set it on the class (or a subclass) before creating
+    # the object, with the four keys required ('eep_col' is None for isochrones with
+    # no EEPs). For MIST ('met_col') and BASTI ('met_col', 'age_col') these are the
+    # labels of the values in the files' headers, not column names. E.g. for PARSEC:
+    #   asteca.Isochrones._column_names = {
+    #       "mass_col": "Mini", "met_col": "Zini", "age_col": "logAge", "eep_col": None
+    #   }
+    _column_names: dict | None = None
 
     def __init__(  # noqa: DOC503, RUF100
         self,
@@ -81,7 +83,6 @@ class Isochrones:
         color2_effl: tuple | None = None,
         z_to_FeH: float | None = None,
         parsec_rm_stages: float = 9.0,
-        column_names: dict | None = None,
         verbose: int = 1,
     ) -> None:
         self.model = model
@@ -93,7 +94,6 @@ class Isochrones:
         self.color_effl = color_effl
         self.color2_effl = color2_effl
         self.z_to_FeH = z_to_FeH
-        self.column_names = column_names
         self.parsec_rm_stages = parsec_rm_stages
         self.verbose = verbose
 
@@ -126,7 +126,7 @@ class Isochrones:
                 self.mag,
                 self.color,
                 self.color2,
-                self.column_names,
+                self._column_names,
                 self.parsec_rm_stages,
             )
         )
