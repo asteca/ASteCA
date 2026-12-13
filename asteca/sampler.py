@@ -1,3 +1,5 @@
+from typing import Any
+
 import numpy as np
 
 from .modules import HAS_NUMBA
@@ -153,12 +155,14 @@ class Sampler:
         # (with precondition=False) for the same seed
         self.rng = np.random.RandomState(self.seed)
 
-        # Best solution found during the run (largest log-likelihood)
-        self.best_lnl = -np.inf
-        self.best_params = {}
-        # Goodness of fit of the posterior medians, set by run()
-        self.D = np.nan
-        self.D_std = np.nan
+        # Best solution found during the run (largest log-likelihood), returned by
+        # summary()
+        self._best_lnl = -np.inf
+        self._best_params: dict[str, float] = {}
+        # Goodness of fit of the posterior medians, set by run() and returned by
+        # summary()
+        self._D = np.nan
+        self._D_std = np.nan
         # Number of log-likelihood evaluations, and of those whose synthetic cluster
         # does not overlap the observed one, used by run() (NO_OVERLAP_WARN)
         self._n_lnl = 0
@@ -312,9 +316,9 @@ class Sampler:
         self._n_lnl_no_overlap += int(np.sum(dist >= 1.0 - 1e-9))
 
         i = int(np.argmax(lnl))
-        if lnl[i] > self.best_lnl:
-            self.best_lnl = float(lnl[i])
-            self.best_params = dict(zip(self.names, map(float, params_arr[i])))
+        if lnl[i] > self._best_lnl:
+            self._best_lnl = float(lnl[i])
+            self._best_params = dict(zip(self.names, map(float, params_arr[i])))
         return lnl
 
     def _progress(self, particles: dict) -> None:
@@ -374,13 +378,29 @@ class Sampler:
 
         At the end of the run, the goodness of fit of the synthetic cluster generated
         with the posterior medians (those of :py:meth:`summary`) is computed with
-        :py:meth:`asteca.Synthetic.cmd_overlap` (default kernel widths), and stored
-        in the ``D`` and ``D_std`` attributes (also returned by :py:meth:`summary`).
-        :py:meth:`asteca.Synthetic.cmd_overlap` warns if the fit is poor (see
-        :ref:`cmd_overlap`). Both values are ``nan`` (with a warning) if they can not
-        be computed: the ``synthcl`` object was calibrated again after this
+        :py:meth:`asteca.Synthetic.cmd_overlap` (default kernel widths), and returned
+        as ``D`` and ``D_std`` by :py:meth:`summary`. It is computed here, and not by
+        :py:meth:`summary`, so that it uses the differential reddening model and
+        the calibration of the fit even if the ``synthcl`` object is changed
+        afterwards. :py:meth:`asteca.Synthetic.cmd_overlap` warns if the fit is poor
+        (see :ref:`cmd_overlap`). Both values are ``nan`` (with a warning) if they can
+        not be computed: the ``synthcl`` object was calibrated again after this
         :py:class:`Sampler` was created, or the observed or synthetic cluster has
         fewer than ``10`` stars.
+
+        After the run, the following attributes are set (counted over all the calls
+        to this method):
+
+        - ``n_iter``: number of iterations.
+        - ``n_calls``: number of likelihood evaluations.
+        - ``logz``: estimate of the log-evidence, which can be used to compare models
+          fitted to the same observed cluster.
+        - ``timed_out``: whether the last call was stopped by ``max_time``.
+        - ``DR_distribution``: differential reddening model of the fit.
+
+        The posterior samples are returned by :py:meth:`posterior`, and their
+        statistics, the best solution found and the goodness of fit by
+        :py:meth:`summary`.
 
         :param n_total: Effective sample size of the distinct posterior samples
             required to stop the run
@@ -430,7 +450,7 @@ class Sampler:
         self.logz = float(self._smc.logz)
         # Normalized distance of the best solution, from 0 (exact match) to 1 (no
         # overlap), see likelihood.Tremmel.log_lkl()
-        self.best_dist = float(self._lkl.distance(self.best_lnl, self.temperature))
+        best_dist = float(self._lkl.distance(self._best_lnl, self.temperature))
 
         self._print(f"Iterations     : {self.n_iter}", 1)
         self._print(f"Likelihood calls: {self.n_calls}", 1)
@@ -440,7 +460,7 @@ class Sampler:
             # Effective sample size of the distinct posterior samples, see summary()
             samples, weights = self.posterior()
             self._print(f"ESS (distinct) : {ess_unique(samples, weights):.0f}", 1)
-        self._print(f"Best distance  : {self.best_dist:.3f}", 1)
+        self._print(f"Best distance  : {best_dist:.3f}", 1)
         if self._smc.capped:
             from .modules.smc import ANNEAL_MAX_ITERS, DISTINCT_MAX_ITERS
             from .modules.warn import warn
@@ -519,9 +539,9 @@ class Sampler:
             )
 
         # Goodness of fit of the posterior medians, see Synthetic.cmd_overlap()
-        self.D, self.D_std = self._cmd_overlap()
-        if np.isfinite(self.D):
-            self._print(f"CMD overlap D  : {self.D:.3f} (D_std={self.D_std:.3f})", 1)
+        self._D, self._D_std = self._cmd_overlap()
+        if np.isfinite(self._D):
+            self._print(f"CMD overlap D  : {self._D:.3f} (D_std={self._D_std:.3f})", 1)
         self._print("Sampler run completed")
 
     def _cmd_overlap(self) -> tuple[float, float]:
@@ -590,9 +610,10 @@ class Sampler:
         )
         return samples, weights
 
-    def summary(self) -> dict[str, dict]:  # noqa: DOC502, RUF100
-        """Summary statistics of the posterior of each fitted parameter, and
-        diagnostics of the run, after :py:meth:`run`.
+    def summary(self) -> dict[str, Any]:  # noqa: DOC502, RUF100
+        """Summary statistics of the posterior of each fitted parameter, the best
+        solution found, and the effective sample size and goodness of fit of the run,
+        after :py:meth:`run`.
 
         The statistics are computed from the importance weighted samples returned by
         :py:meth:`posterior` (no resampling, so the result does not depend on the
@@ -602,9 +623,10 @@ class Sampler:
 
         Statistics (one value per fitted parameter):
 
-        - ``median, mean, mode, std, p16, p84, A_mean``: median, mean, main mode,
-          standard deviation, 16th and 84th percentiles, and mean extinction
+        - ``median, mean, mode, std, p16, p84``: median, mean, main mode,
+          standard deviation, and 16th and 84th percentiles
           of the 1D posteriors of each fitted parameter.
+        - ``A_mean``: mean extinction, see below
 
         The mean extinction ``A_mean`` is a dictionary that contains: ``median, mean,
         mode, std, p16, p84`` of the mean extinction of the cluster stars. This is
@@ -617,34 +639,35 @@ class Sampler:
         posterior sample, so its interval is not the combination of those of ``Av``
         and ``DR``.
 
-        .. note::
-            A warning is issued for each parameter whose posterior is multimodal
-            (the median, mean and percentiles then do not describe a single
-            solution), or piles up against a limit of its prior (the prior is
-            probably too narrow, or the solution may lie outside the isochrone grid).
-            Limits at the lowest valid value of a parameter (e.g.: ``Av=0``) are
-            not checked. See :ref:`sampler_summary` for the criteria.
-
-        Diagnostics of the run (``diagnostics`` key):
+        Effective sample size of the run (diagnoses the sampling):
 
         - ``ess_unique``: effective sample size of the posterior, i.e.: the number
           of independent samples it is equivalent to, counting identical samples
           once. The run continues until it reaches the ``n_total`` value passed
           to :py:meth:`run`; a lower value means that the
           run stopped earlier (iteration limit or ``max_time``).
+
+        Goodness of fit (diagnoses the model: a well sampled posterior can still be
+        a poor fit), computed at the end of :py:meth:`run`:
+
         - ``D``: goodness of fit of the synthetic cluster generated with the
           posterior medians (see :ref:`cmd_overlap`). ``D<=0.25`` is a reasonable
           general threshold for a good fit.
         - ``D_std``: expected chance fluctuation of ``D`` for a correct model.
+
+        Best solution found during the run:
+
+        - ``best_params``: dictionary with the fitted parameters of the model with
+          the largest likelihood of all those evaluated.
 
         :raises ValueError: If the sampler has not been run
 
         :return: Dictionary with the keys ``median, mean, mode, std, p16, p84``,
             each one a dictionary with the value of that statistic for each fitted
             parameter, the key ``A_mean``, a dictionary with the keys ``median, mean,
-            mode, std, p16, p84`` of the mean extinction, and the key
-            ``diagnostics``, a dictionary with the keys ``ess_unique, D, D_std``
-        :rtype: dict[str, dict]
+            mode, std, p16, p84`` of the mean extinction, the floats ``ess_unique, D,
+            D_std``, and the dictionary ``best_params``
+        :rtype: dict[str, Any]
         """
         from .modules import posterior_stats as ps
         from .modules.synthetic.precompute import DR_MEAN_FRAC
@@ -653,7 +676,7 @@ class Sampler:
 
         stats = ps.weighted_stats(samples, weights, self.bounds)
         gap, split, split_at = (stats.pop(k) for k in ("gap", "split", "split_at"))
-        summ: dict[str, dict] = {
+        summ: dict[str, Any] = {
             stat: dict(zip(self.names, map(float, vals)))
             for stat, vals in stats.items()
         }
@@ -691,9 +714,8 @@ class Sampler:
             A_stats.pop(k)
         summ["A_mean"] = {stat: float(vals[0]) for stat, vals in A_stats.items()}
 
-        summ["diagnostics"] = {
-            "ess_unique": ps.ess_unique(samples, weights),
-            "D": self.D,
-            "D_std": self.D_std,
-        }
+        summ["ess_unique"] = ps.ess_unique(samples, weights)
+        summ["D"] = self._D
+        summ["D_std"] = self._D_std
+        summ["best_params"] = dict(self._best_params)
         return summ

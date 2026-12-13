@@ -7,140 +7,68 @@ The :py:class:`asteca.Sampler` class estimates the fundamental parameters of an
 observed cluster. It takes a calibrated :py:class:`asteca.Synthetic` object, which
 generates the synthetic clusters, compares them to the observed cluster with the
 :ref:`plr` (see :ref:`sampler_lkl`), and samples the posterior distribution of the
-parameters given their priors (see :ref:`sampler_priors`).
+parameters given their priors.
 
 The method is a Sequential Monte Carlo (SMC) sampler adapted from the `pocoMC`_
-package (see :ref:`sampler_method`). No extra packages are required.
-
-The likelihood is fixed: it is the one the sampler was tested with (the
-``temperature="auto"`` rule was calibrated with a previous version of its binning, see
-:ref:`sampler_temperature`). To use a different likelihood or distance, or a
+package (see :ref:`sampler_method`). To use a different likelihood or distance, or a
 different sampler, see :ref:`own_lkl_sampler`.
 
 
-Defining and running the sampler
-================================
+.. _sampler_priors:
 
-The fitted parameters and their priors are given as a dictionary. A ``(min, max)``
-value is a uniform prior (see :ref:`sampler_priors` for other distributions). The
-parameters not included keep the default values of the ``synthcl`` object:
+Defining and running
+====================
+
+The fitted parameters and their priors are given as a dictionary. The parameters not
+included keep the default values of the ``synthcl`` object:
 
 .. code-block:: python
 
     # Calibrate the Synthetic object with the observed cluster
     synthcl.calibrate(my_cluster)
 
+    # These priors will fit the metallicity, age, distance modulus and extinction of the
+    # cluster using a uniform distribution in the given range. The rest of the
+    # parameters will keep their default values
     priors = {
         "met": (0.01, 0.02),
         "loga": (7.0, 9.5),
         "dm": (8.0, 10.5),
         "Av": (0.0, 2.0),
     }
+
+    # Create the sampler object
     sampler = asteca.Sampler(synthcl, priors)
+
+    # Run the sampler with the default settings, n_total can be modified here
     sampler.run()
 
-The run ends when the particles sample the posterior and the posterior samples
-contain the equivalent of at least ``n_total`` independent distinct points (``256`` by
-default, see :ref:`sampler_stop`). Calling :py:meth:`asteca.Sampler.run` again
-with a larger ``n_total`` continues the run. The ``n_effective`` and ``n_active``
-arguments set the number of particles (``256`` and ``128`` by default). In our tests
-(100 simulated and 50 real clusters, with ``n_total=512``) these values took a little
-more than half the time of twice as many particles, with the same accuracy and
-uncertainties, while halving them again made the uncertainties too small.
+The run ends when the posterior samples contain the equivalent of at least ``n_total``
+independent distinct points (see :ref:`sampler_stop`). Calling
+:py:meth:`asteca.Sampler.run` again with a larger ``n_total`` continues the run.
 
-The ``max_time`` argument of :py:meth:`asteca.Sampler.run` sets a maximum run time in
-seconds, checked between iterations. A run stopped by it sets the ``timed_out``
-attribute to ``True`` and issues a warning (a strong one if the particles did not yet
-sample the posterior, as the posterior samples are then reweighted from a tempered
-distribution and can be strongly biased). Calling :py:meth:`asteca.Sampler.run` again
-continues the run, with a new time budget. As the number of iterations depends on the
-speed of the machine, a run stopped by ``max_time`` is not reproducible with the same
-seed.
+Each parameter prior is either:
 
-The sampler inherits the ``seed`` of the ``synthcl`` object, which also fixes the
-random sampling of its synthetic clusters, so setting that seed is enough to make the
-results reproducible.
+- ``(min, max)``: limits of a uniform distribution, or
+- ``(distribution, min, max)``: a frozen continuous distribution of `scipy.stats`_
+  truncated to ``[min, max]``
 
-
-.. _sampler_priors:
-
-Priors
-------
-
-Each prior is either the ``(min, max)`` limits of a uniform distribution, or
-``(dist, min, max)``: a frozen continuous distribution of `scipy.stats`_ truncated to
-``[min, max]``. The truncated distribution is renormalized to its probability mass in
-that range, so that the evidence (``logz``) is correct, and the initial particles are
-drawn from it with its inverse CDF. Both forms can be mixed:
+Both forms can be mixed:
 
 .. code-block:: python
 
     from scipy import stats
 
     priors = {
+        # Uniform distributions for the loga, dm, and Av parameters
         "loga": (6.0, 10.1),
         "dm": (11.2, 11.6),
         "Av": (0.0, 5.0),
-        # [Fe/H] (isochrones loaded with 'z_to_FeH') from a radial gradient
+        # Normal prior for the [Fe/H], expected to decrease with Galactocentric radius
         "met": (stats.norm(loc=-0.06 * (R_GC - 8.2), scale=0.15), -1.0, 0.5),
         # Half-normal prior that favors small differential reddening values
         "DR": (stats.norm(loc=0.0, scale=1.0), 0.0, 5.0),
     }
-    sampler = asteca.Sampler(synthcl, priors)
-
-The limits are always required, also for distributions with an unbounded support
-(e.g.: ``stats.norm``): they must be finite and valid values of the parameter (within
-the isochrones' ranges for ``met`` and ``loga``, non negative for ``Av`` and ``DR``,
-etc.), exactly as for the uniform priors, since every value proposed by the sampler
-must be a valid synthetic cluster. If the support of the distribution is narrower
-than ``[min, max]`` (e.g.: ``stats.beta``), its support is used. A distribution with
-no probability mass in ``[min, max]`` raises an error.
-
-Results are identical for the same seed with a ``(min, max)`` prior and with
-``(stats.uniform(min, max - min), min, max)``. The density of each distribution is
-evaluated in every MCMC step: in our tests a normal prior on ``met`` and ``DR``
-took ~2-5% of the run time (~1% for uniform priors), more than compensated by the
-narrower posteriors, which needed fewer likelihood evaluations.
-
-
-Faster runs
------------
-
-The particles are evaluated in batches. With `numba <https://numba.pydata.org/>`__
-installed, the synthetic clusters of a batch and their log-likelihoods are obtained in
-a single compiled call, which removes the Python overhead of each model (the gain is
-largest for clusters with few stars). The results are the same, except that the
-log-likelihoods differ by about ``1e-13`` without numba (the lnGamma function is
-evaluated with scipy instead of the C library): the samples are in practice the same,
-and their weights equal to that precision.
-
-.. important::
-
-    **Without numba there is no speedup**: the synthetic clusters are generated and
-    evaluated one at a time. The code works the same in both cases.
-
-The models of each batch are also distributed among numba's threads: each thread
-generates the synthetic clusters of its models and evaluates their log-likelihoods,
-which also speeds up clusters with many stars, where the cost of each model is
-dominated by the actual computation. The number of threads is set with the
-``n_threads`` argument (ignored if numba is not installed). By default
-(``n_threads=None``) numba's own setting is used, which is one thread per logical CPU
-unless changed with the ``NUMBA_NUM_THREADS`` environment variable (set before
-importing ``asteca``) or with ``numba.set_num_threads()``; ``n_threads`` can not be
-larger than ``NUMBA_NUM_THREADS``. With ``n_threads=1`` the models are evaluated
-serially. On CPUs with simultaneous multithreading (hyper-threading), using one thread
-per physical core instead (e.g.: ``n_threads=4`` on a 4-core, 8-thread CPU) can be
-faster.
-
-.. code-block:: python
-
-    # Evaluate the models in four threads
-    sampler = asteca.Sampler(synthcl, priors, n_threads=4)
-
-If several fits are run at the same time, give each one a fraction of the CPU cores
-so that they do not compete for them. Each thread needs several models per batch to
-be used efficiently, so ``n_active`` (the size of the batches) should be larger than
-the number of threads.
 
 
 .. _sampler_summary:
@@ -148,71 +76,56 @@ the number of threads.
 Results
 =======
 
-The :py:meth:`asteca.Sampler.summary` method returns the median, mean, main mode,
-standard deviation, and 16th and 84th percentiles of each fitted parameter, as
-dictionaries that can be passed directly to other methods. It also returns the same
-statistics for the mean extinction of the cluster stars (``A_mean``, see
-:ref:`mean_extinction`), and a ``diagnostics`` dictionary for the run:
-
-- ``ess_unique``: effective sample size (ESS) of the distinct importance weighted
-  posterior samples, i.e.: the number of independent samples they are equivalent to.
-  Identical samples are merged first: resampling and rejected MCMC moves produce
-  copies of the same point, which would otherwise count as independent samples.
-  The run continues until it reaches the ``n_total`` value passed to
-  :py:meth:`asteca.Sampler.run` (``256`` by default, see :ref:`sampler_stop`)
-
-See :py:meth:`asteca.Sampler.summary` for the interpretation of each value.
-
-A warning is issued for each parameter whose posterior piles up against a limit of
-its prior (more than ``10%`` of the posterior within ``1%`` of the width of the prior
-from it): the prior is probably too narrow, and the statistics of that parameter are
-truncated. Limits at the lowest valid value of a parameter (e.g.: ``Av=0`` or
-``DR=0``) are not checked, as a posterior piled up there is expected (e.g.: a cluster
-with little extinction). At the limits of the isochrone grid (``met, loga``) the
-warning says that the solution may lie outside the grid.
-
-The ``mode`` is the maximum of a kernel density estimate of the 1D posterior (reflected
-at the prior limits). A warning is issued for each parameter whose posterior has a
-second mode (e.g.: a young and an old solution): a secondary peak of the density,
-separated from a higher one by a valley below ``50%`` of its height, whose basin (the
-part of the density between the lowest points that separate it from higher peaks)
-holds more than ``20%`` of the posterior. A warning is also issued if the density at
-the median is less than ``40%`` of that at the mode: the median then falls between
-separate modes, or on a flat tail far from the peak. In both cases the median, mean
-and percentiles do not describe a single solution. Inspect
-the posterior of that parameter (e.g.: with a corner plot of
-:py:meth:`asteca.Sampler.posterior`) before using them. A moderately skewed posterior,
-where the mode, median and mean differ, does not trigger it (e.g.: the density at the
-median of an exponential distribution is ``50%`` of that at its mode); only a strongly
-skewed one, with a long flat tail, can.
+Once the sampler run is finished, the fitted parameters and their uncertainties are
+returned by :py:meth:`asteca.Sampler.summary`. This method returns the median, mean,
+main mode, standard deviation, and 16th and 84th percentiles of each fitted parameter, as
+dictionaries. It also returns the same statistics for the mean extinction of the cluster
+stars (``A_mean``, see :ref:`mean_extinction`), the effective sample size of the
+posterior (``ess_unique``), the goodness of fit of the posterior medians (``D`` and
+``D_std``, see below), and the best solution found (``best_params``). See the method's
+API for the interpretation of each value.
 
 .. code-block:: python
 
+    # Get the summary of the fitted parameters and their uncertainties
     summ = sampler.summary()
-    print(summ["median"], summ["std"], summ["diagnostics"]["ess_unique"])
 
-    # Per-star and cluster properties from the fitted solution
+    # Print the median and standard deviation of the posterior samples
+    print(summ["median"], summ["std"])
+
+    # Print the effective sample size of the posterior samples
+    print(summ["ess_unique"])
+
+    # You can use the median and standard deviation of the parameters as input
+    # for the cluster_properties() method
     props = synthcl.cluster_properties(summ["median"], summ["std"])
 
 The posterior samples are returned by :py:meth:`asteca.Sampler.posterior`, with their
 importance weights, or resampled to equally weighted samples with ``resample=True``
-(e.g.: for a corner plot). The columns follow the order of the ``priors`` dictionary,
-stored in the ``names`` attribute.
+(e.g.: for a corner plot). The columns follow the order of the ``priors`` dictionary.
 
-After a run, the object also stores the best solution found (``best_params``) and its
-distance (``best_dist``, see :ref:`plr`), the number of iterations (``n_iter``) and
+After a run, the ``sampler`` object stores the number of iterations (``n_iter``) and
 likelihood calls (``n_calls``), the log-evidence estimate (``logz``), which can be
-used to compare models fitted to the same observed cluster, and whether the run was
-stopped by ``max_time`` (``timed_out``). The effective sample size
-of the posterior samples is returned by :py:meth:`asteca.Sampler.summary`.
+used to compare models fitted to the same observed cluster, whether the run was
+stopped by ``max_time`` (``timed_out``), and the differential reddening model of the
+fit (``DR_distribution``).
 
-The distance ``best_dist`` can not be compared across observed clusters. To assess
-whether the fitted synthetic cluster is a good representation of the observed one,
-the goodness of fit :math:`D` of :py:meth:`asteca.Synthetic.cmd_overlap` (see
-:ref:`cmd_overlap`) is computed at the end of each run for the synthetic cluster
-generated with the posterior medians, with a warning if the fit is poor. It is stored
-in the ``D`` and ``D_std`` attributes and returned in the ``diagnostics`` of
-:py:meth:`asteca.Sampler.summary`. Call :py:meth:`asteca.Synthetic.cmd_overlap`
+.. note::
+
+    A warning is issued for each parameter whose posterior is multimodal
+    (the median, mean and percentiles then do not describe a single
+    solution), or piles up against a limit of its prior (the prior is
+    probably too narrow, or the solution may lie outside the isochrone grid).
+    Limits at the lowest valid value of a parameter (e.g.: ``Av=0``) are
+    not checked.
+
+To assess whether the fitted synthetic cluster is a good representation of the
+observed one, the goodness of fit :math:`D` of :py:meth:`asteca.Synthetic.cmd_overlap`
+(see :ref:`cmd_overlap`) is computed at the end of each run for the synthetic cluster
+generated with the posterior medians, with a warning if the fit is poor. It is
+returned as ``D`` and ``D_std`` by :py:meth:`asteca.Sampler.summary`. While
+``ess_unique`` diagnoses the sampling, ``D`` diagnoses the model: a well sampled
+posterior can still be a poor fit. Call :py:meth:`asteca.Synthetic.cmd_overlap`
 directly for other parameters (e.g.: ``best_params``) or kernel widths.
 
 See the :ref:`paramfit_sampler_ntbk` tutorial for a complete example.
@@ -357,8 +270,7 @@ above ``0`` as no model is a perfect description of a real cluster.
 
     :py:meth:`asteca.Sampler.run` estimates :math:`D` and :math:`D_{std}`
     automatically at the end of every fit, for the synthetic cluster generated with the
-    posterior medians. They are stored in the ``D`` and ``D_std`` attributes of the
-    :py:class:`asteca.Sampler` object, and in the ``diagnostics`` returned by
+    posterior medians. They are returned as ``D`` and ``D_std`` by
     :py:meth:`asteca.Sampler.summary`.
 
     To assess any other synthetic cluster (e.g.: the one generated with the best fit
@@ -441,6 +353,46 @@ as few as 8) before. These tests used pocoMC's MCMC proposal; the current one (s
 :ref:`sampler_moves`) takes about 0.8 times its run time.
 
 
+Faster runs
+-----------
+
+The particles are evaluated in batches. With `numba <https://numba.pydata.org/>`__
+installed, the synthetic clusters of a batch and their log-likelihoods are obtained in
+a single compiled call, which removes the Python overhead of each model (the gain is
+largest for clusters with few stars). The results are the same, except that the
+log-likelihoods differ by about ``1e-13`` without numba (the lnGamma function is
+evaluated with scipy instead of the C library): the samples are in practice the same,
+and their weights equal to that precision.
+
+.. important::
+
+    **Without numba there is no speedup**: the synthetic clusters are generated and
+    evaluated one at a time. The code works the same in both cases.
+
+The models of each batch are also distributed among numba's threads: each thread
+generates the synthetic clusters of its models and evaluates their log-likelihoods,
+which also speeds up clusters with many stars, where the cost of each model is
+dominated by the actual computation. The number of threads is set with the
+``n_threads`` argument (ignored if numba is not installed). By default
+(``n_threads=None``) numba's own setting is used, which is one thread per logical CPU
+unless changed with the ``NUMBA_NUM_THREADS`` environment variable (set before
+importing ``asteca``) or with ``numba.set_num_threads()``; ``n_threads`` can not be
+larger than ``NUMBA_NUM_THREADS``. With ``n_threads=1`` the models are evaluated
+serially. On CPUs with simultaneous multithreading (hyper-threading), using one thread
+per physical core instead (e.g.: ``n_threads=4`` on a 4-core, 8-thread CPU) can be
+faster.
+
+.. code-block:: python
+
+    # Evaluate the models in four threads
+    sampler = asteca.Sampler(synthcl, priors, n_threads=4)
+
+If several fits are run at the same time, give each one a fraction of the CPU cores
+so that they do not compete for them. Each thread needs several models per batch to
+be used efficiently, so ``n_active`` (the size of the batches) should be larger than
+the number of threads.
+
+
 .. _sampler_temperature:
 
 Temperature
@@ -488,15 +440,15 @@ about 50% of them (about 83% when fitting five parameters). With twice the tempe
 this rose to 65-69%, without changing the errors. With three or more fitted parameters,
 or with more than ``150`` stars, no change was needed.
 
-This is a **heuristic rule**, not derived from first principles: it was calibrated on
-simulated clusters and checked on a set of real clusters, with the previous integer
-binning of the likelihood (one bin per star), where the 16th-84th percentile range
-contained the true values for about 83% of the simulated clusters with more than
-``150`` stars. With the current cloud-in-cell binning (see :ref:`ref_binning`) the same
-values give somewhat wider intervals (about 90%), i.e.: the uncertainties are
-conservative. Halving the temperatures for more than ``150`` stars recovered the
-previous coverage on two of three sets of simulated clusters, but fell to about 70% on
-the third, so the values were kept.
+This is a **heuristic rule**, not derived from first principles. The values were set on
+simulated clusters and checked on real clusters with the previous integer binning of
+the likelihood (one bin per star). They were checked again with the current binning
+(see :ref:`ref_binning`) on a new set of 100 simulated clusters with 40 to 2500 stars,
+fitting two to seven parameters. The 16th-84th percentile range contained the true
+values for 76-93% of them, and the 95% interval for 96-100%, i.e.: the uncertainties
+are conservative. Temperatures one step lower give the nominal coverage when all the
+parameters are pooled, but the coverage of ``Av`` falls to about 50% (about 66% for
+``DR``), so the values were kept.
 
 
 .. _sampler_moves:
