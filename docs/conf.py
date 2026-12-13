@@ -58,6 +58,13 @@ templates_path = ["_templates"]
 # Methods listed first, in this order, on a class page (the rest follow alphabetically)
 autosummary_context = {
     "method_order": {
+        "Cluster": [
+            "get_center",
+            "get_nmembers",
+            "membership_probabilities",
+            "select_members",
+            "to_csv",
+        ],
         "Sampler": ["run", "summary", "posterior"],
         "Synthetic": [
             "calibrate",

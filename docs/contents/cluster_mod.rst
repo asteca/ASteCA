@@ -56,7 +56,7 @@ can be passed when creating the object are:
 At any point, the user can employ the :py:meth:`asteca.Cluster.to_csv` method to save
 the data stored in the :py:class:`asteca.Cluster` object to a CSV file. This is
 helpful, for example, to access the probabilities estimated by the
-:py:meth:`asteca.Cluster.fastmp` method.
+:py:meth:`asteca.Cluster.membership_probabilities` method.
 
 .. _pandas.DataFrame: https://pandas.pydata.org/docs/reference/api/pandas.DataFrame.html
 
@@ -124,7 +124,7 @@ different criteria. See the :ref:`membership_module` section for more details on
 method.
 
 .. note::
-    Running the :py:meth:`asteca.Cluster.fastmp` method on an object with probabilities
+    Running the :py:meth:`asteca.Cluster.membership_probabilities` method on an object with probabilities
     already stored in its ``probs`` attribute overwrites them.
 
 
@@ -344,9 +344,10 @@ Membership
 ----------
 
 The membership probabilities for all the stars in a given observed field can be
-estimated with the :py:meth:`asteca.Cluster.fastmp` method.
+estimated with the :py:meth:`asteca.Cluster.membership_probabilities` method.
 
-The :py:meth:`fastmp <asteca.Cluster.fastmp>` method was described in detail in the
+The :py:meth:`membership_probabilities <asteca.Cluster.membership_probabilities>` method
+applies the **fastMP** algorithm, described in detail in the
 `article <https://academic.oup.com/mnras/article/526/3/4107/7276628>`__
 where the `Unified Cluster Catalogue (UCC) <https://ucc.ar/>`__ was introduced. The
 method requires proper motions, and parallax data dimensions stored in the
@@ -358,13 +359,13 @@ estimate the probabilities, but the magnitude can be used to correct them (see
 To use this method we need to estimate the cluster's number of members as described in
 the :ref:`nmembers` section. With the ``N_cluster`` attribute in place in a
 :py:class:`Cluster <asteca.Cluster>` object, here called ``my_field``, you can
-apply the :py:meth:`fastmp <asteca.Cluster.fastmp>` method as follows:
+apply the :py:meth:`membership_probabilities <asteca.Cluster.membership_probabilities>` method as follows:
 
 
 .. code-block:: python
 
-    # Run `fastmp` method
-    my_field.fastmp()
+    # Estimate the membership probabilities (fastMP algorithm)
+    my_field.membership_probabilities()
 
 The resulting per-star membership probabilities array is stored in the ``probs`` attribute
 of the ``my_field`` object. Any values already stored in this attribute (e.g., passed
@@ -401,7 +402,7 @@ A step-by-step example is shown in the :ref:`membership_ntbk` tutorial.
 Magnitude correction
 ~~~~~~~~~~~~~~~~~~~~
 
-Since the :py:meth:`fastmp <asteca.Cluster.fastmp>` method resamples the data using
+Since the :py:meth:`membership_probabilities <asteca.Cluster.membership_probabilities>` method resamples the data using
 their uncertainties, it favors stars with small uncertainties (i.e.: brighter stars).
 With ``mag_correct=True`` the probabilities are adjusted so that a ``P>=0.5`` selection
 follows the magnitude distribution of the members selected with no resampling. This
@@ -409,8 +410,8 @@ requires the ``mag`` attribute:
 
 .. code-block:: python
 
-    # Run `fastmp` method with the magnitude correction
-    my_field.fastmp(mag_correct=True)
+    # Estimate the membership probabilities with the magnitude correction
+    my_field.membership_probabilities(mag_correct=True)
 
 The figure below shows the effect of ``mag_correct=True`` on the Gaia DR3 field
 (``G<20``) around `Kronberger 31 <https://ucc.ar/_clusters/kronberger31/>`__, a distant

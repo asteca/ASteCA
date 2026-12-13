@@ -17,7 +17,7 @@ class Cluster:
     that could represent a cluster or an entire field.
 
     Membership probabilities for the stars in the object can be estimated with the
-    :py:meth:`fastmp` method, and the most likely members selected with the
+    :py:meth:`membership_probabilities` method, and the most likely members selected with the
     :py:meth:`select_members` method.
 
     If the data is loaded from the UCC members file, a ``TypeError`` is raised if
@@ -67,7 +67,7 @@ class Cluster:
     :param e_pmde: Array that contains the DEC proper motion's uncertainty
     :type e_pmde: np.ndarray | None
     :param probs: Array that contains the membership probabilities for each star. The
-        :py:meth:`fastmp` method stores here the estimated probabilities, but this
+        :py:meth:`membership_probabilities` method stores here the estimated probabilities, but this
         attribute can be used to store membership probabilities estimated in other
         ways. The :py:meth:`select_members` method uses these values to select stars
         with probabilities above a given threshold.
@@ -136,7 +136,8 @@ class Cluster:
         self.e_pmra = e_pmra
         self.e_pmde = e_pmde
         self.probs = probs
-        # Seed used by the last fastmp() call (set by that method)
+        # Seed of the fastMP algorithm used by the last membership_probabilities() call
+        # (set by that method)
         self.fastmp_seed: int | None = None
         self.verbose = verbose
 
@@ -745,7 +746,7 @@ class Cluster:
         self._print("\nNumber of members estimated")
         self._print(f"N_cluster      : {N_cluster}", 1)
 
-    def fastmp(
+    def membership_probabilities(
         self,
         fixed_centers: bool = True,
         N_runs: int = 1000,
@@ -756,7 +757,7 @@ class Cluster:
         """Assign membership probabilities.
 
         Estimate the probability of being a true cluster member for all observed
-        stars using the fastMP algorithm, described in detail in the
+        stars using the **fastMP** algorithm, described in detail in the
         `article <https://academic.oup.com/mnras/article/526/3/4107/7276628>`__
         where we introduced the `Unified Cluster Catalogue (UCC) <https://ucc.ar/>`__.
         The following data dimensions are required: ``(pmRA, pmDE, plx)``; photometry
