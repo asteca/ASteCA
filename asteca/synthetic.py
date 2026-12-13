@@ -5,7 +5,6 @@ from typing import Literal, overload
 import numpy as np
 
 from .cluster import Cluster
-from .isochrones import Isochrones
 from .modules.synthetic.engine import ObservedData, SynthEngine
 from .modules.warn import warn
 
@@ -21,7 +20,7 @@ DEFAULT_PARAMS = {
     "dm": 9.0,
 }
 # Default metallicity if the isochrones were loaded as [Fe/H] (see the 'z_to_FeH'
-# argument of Isochrones), instead of DEFAULT_PARAMS["met"] (a z value)
+# argument of Synthetic), instead of DEFAULT_PARAMS["met"] (a z value)
 DEFAULT_FEH = 0.0
 
 # Number of synthetic stars requested by generate() (object not calibrated) above which
@@ -42,18 +41,55 @@ D_NSIGMA_WARN = 3
 class Synthetic:
     """Define a :py:class:`Synthetic` object.
 
-    Use the isochrones loaded in the
-    :py:class:`Isochrones <asteca.Isochrones>` object
-    to generate a :py:class:`Synthetic` object. This object is used
-    to generate synthetic clusters given a :py:class:`Cluster <asteca.Cluster>`
-    object and a set of input fundamental parameters (metallicity, age, distance,
-    extinction, etc.).
+    Load a set of theoretical isochrones and use them to generate a
+    :py:class:`Synthetic` object. This object is used to generate synthetic clusters
+    given a :py:class:`Cluster <asteca.Cluster>` object and a set of input fundamental
+    parameters (metallicity, age, distance, extinction, etc.).
 
-    See the :ref:`synthetic_module` section for more details.
+    See the :ref:`isochrones_module` section for details on the isochrones, and the
+    :ref:`synthetic_module` section for details on the synthetic clusters.
 
-    :param isochs: :py:class:`Isochrones <asteca.Isochrones>` object with
-        the loaded files for the theoretical isochrones
-    :type isochs: Isochrones
+    :param isochs_model: Isochrone service that generated the files, one of:
+        `PARSEC <http://stev.oapd.inaf.it/cgi-bin/cmd_3.7>`__,
+        `MIST <https://waps.cfa.harvard.edu/MIST/>`__, or
+        `BASTI <http://basti-iac.oa-abruzzo.inaf.it/isocs.html>`__.
+    :type isochs_model: str
+    :param isochs_path: Path to the file or folder that contains the files for the
+        theoretical isochrones
+    :type isochs_path: str
+    :param mag: Magnitude's filter name as defined in the theoretical isochrones.
+        Example for Gaia's ``G`` magnitude: ``"Gmag"``
+    :type mag: str
+    :param color: Tuple containing the filter names that generate the first color
+        defined. The correct format is: ``("filter1", "filter2")``, where ``filter1``
+        and ``filter2`` are the names of the filters that are combined to generate
+        the color. The order is important because the color will be generated as:
+        ``filter1-filter2``. Example for Gaia's 'BP-RP' color:
+        ``("G_BPmag", "G_RPmag")``
+    :type color: tuple
+    :param color2: Second color to use in the analysis. Same format as that
+        used by the ``color`` parameter
+    :type color2: tuple | None
+    :param magnitude_effl: Effective lambda (in Angstrom) for the magnitude filter
+    :type magnitude_effl: float | None
+    :param color_effl: Effective lambdas for the filters that make up the ``color``.
+        E.g.: ``(1111.11, 2222.22)`` where ``1111.11`` and ``2222.22`` are the
+        effective lambdas (in Angstrom) for each filter, in the same order as
+        ``color``
+    :type color_effl: tuple | None
+    :param color2_effl: Same as ``color_effl`` but for a second (optional) color
+    :type color2_effl: tuple | None
+    :param z_to_FeH: If ``None``, the default ``z`` values in the isochrones will be
+        used to generate the synthetic clusters. If ``float``, it must represent the
+        solar metallicity for these isochrones. The metallicity values will then be
+        converted to ``[FeH]`` values, to be used by the
+        :py:meth:`asteca.Synthetic.generate` method
+    :type z_to_FeH: float | None
+    :param parsec_rm_stages: If the isochrones are PARSEC, this value indicates which
+        stages should be removed (all equal or larger than this value). The value is
+        set to ``9.0`` by default which corresponds to the *post_AGB* stage still
+        "`in preparation <http://stev.oapd.inaf.it/cmd/faq.html>`__"
+    :type parsec_rm_stages: float
     :param def_params: Default values of the fundamental parameters, used for the
         parameters not given when generating a synthetic cluster. The parameters not
         included here (all of them if ``None`` is given) take the following values::
@@ -70,8 +106,7 @@ class Synthetic:
             }
 
         If the isochrones were loaded with metallicities as ``[Fe/H]`` (see the
-        ``z_to_FeH`` argument of :py:class:`Isochrones <asteca.Isochrones>`), the
-        default metallicity is ``"met": 0.0`` (solar) instead.
+        ``z_to_FeH`` argument), the default metallicity is ``"met": 0.0`` (solar) instead.
         A warning is shown if a default value is not valid (e.g.: a metallicity or age
         outside the range of the isochrones); the parameter must then be given each
         time a synthetic cluster is generated
@@ -87,7 +122,7 @@ class Synthetic:
     :type gamma: float | str
     :param ext_law: Extinction law, one of ``CCMO, GAIADR3``.
         If ``GAIADR3`` is selected, the magnitude and first
-        color defined in the :py:class:`Isochrones <asteca.Isochrones>` and
+        color defined in the :py:class:`Synthetic` and
         :py:class:`Cluster <asteca.Cluster>` objects are assumed to be Gaia's
         (E)DR3 **G** and **(BP-RP)** respectively. A second color can not be used with
         this law (a ``ValueError`` is raised if one is defined); use ``CCMO`` instead.
@@ -112,12 +147,37 @@ class Synthetic:
     :param verbose: Verbose level. A value of ``0`` hides all output
     :type verbose: int
 
-    :raises ValueError: If any of the attributes is not recognized as a valid option
+    :raises ValueError: If any of the attributes is not recognized as a valid option,
+        or there are missing required attributes
+    :raises FileNotFoundError: If no files are found in ``isochs_path``
     """
 
-    def __init__(
+    # Private (not part of the public API): column names of the initial mass,
+    # metallicity, age and EEP (Equivalent Evolutionary Point) in the isochrone
+    # files. If None (default), the names defined internally for each model are used
+    # (isochrone_loader.PHOT_SYSTS_DATA). Only needed if an isochrone service changes
+    # the format of its files; set it on the class (or a subclass) before creating
+    # the object, with the four keys required ('eep_col' is None for isochrones with
+    # no EEPs). For MIST ('met_col') and BASTI ('met_col', 'age_col') these are the
+    # labels of the values in the files' headers, not column names. E.g. for PARSEC:
+    #   asteca.Synthetic._column_names = {
+    #       "mass_col": "Mini", "met_col": "Zini", "age_col": "logAge", "eep_col": None
+    #   }
+    _column_names: dict | None = None
+
+    def __init__(  # noqa: DOC503, RUF100
         self,
-        isochs: Isochrones,
+        isochs_model: str,
+        isochs_path: str,
+        mag: str,
+        color: tuple,
+        *,
+        color2: tuple | None = None,
+        magnitude_effl: float | None = None,
+        color_effl: tuple | None = None,
+        color2_effl: tuple | None = None,
+        z_to_FeH: float | None = None,
+        parsec_rm_stages: float = 9.0,
         def_params: dict[str, float] | None = None,
         IMF_name: str = "chabrier_2014",
         gamma: float | str = "D&K",
@@ -126,11 +186,42 @@ class Synthetic:
         seed: int | None = None,
         verbose: int = 1,
     ) -> None:
+        self.isochs_model = isochs_model
+        self.isochs_path = isochs_path
+        self.mag = mag
+        self.color = color
+        self.color2 = color2
+        self.magnitude_effl = magnitude_effl
+        self.color_effl = color_effl
+        self.color2_effl = color2_effl
+        self.z_to_FeH = z_to_FeH
+        self.parsec_rm_stages = parsec_rm_stages
 
-        self.isochs = isochs
+        # Check that the number of colors match
+        if self.color2 is not None and self.color2_effl is None:
+            raise ValueError(
+                "Second color is defined but its effective lambdas are missing."
+            )
+        if self.color2 is None and self.color2_effl is not None:
+            raise ValueError(
+                "Lambdas for the second color are defined but second color is missing."
+            )
+        # Check model input
+        self.isochs_model = self.isochs_model.upper()
+        models = ("PARSEC", "MIST", "BASTI")
+        if self.isochs_model not in models:
+            raise ValueError(
+                f"Model '{self.isochs_model}' not recognized. Should be one of {models}"
+            )
+        if self.z_to_FeH is not None and not isinstance(self.z_to_FeH, float):
+            raise ValueError(
+                "'z_to_FeH' must be a float representing the solar metallicity"
+                + " for the isochrones."
+            )
+
         defaults = dict(DEFAULT_PARAMS)
         # With the metallicities loaded as [Fe/H] the default is the solar value
-        if isochs.z_to_FeH is not None:
+        if self.z_to_FeH is not None:
             defaults["met"] = DEFAULT_FEH
         self.def_params = {**defaults, **(def_params or {})}
         unknown = self.def_params.keys() - DEFAULT_PARAMS.keys()
@@ -165,43 +256,82 @@ class Synthetic:
                     f"{name} '{value}' not recognized. Should be one of {valid}"
                 )
 
-        self._print("\nInstantiating synthetic")
+        self._print("\nInstantiating synthetic object")
+        from .modules import isochrone_loader
         from .modules.synthetic import precompute as pre
+
+        # Load the isochrone files. The raw tracks are only used to build the ones
+        # with the color filters added below, so they are not stored
+        raw_tracks, color_filters, self.met_age_dict, N_isoch_files = (
+            isochrone_loader.load(
+                self.isochs_model,
+                self.isochs_path,
+                self.mag,
+                self.color,
+                self.color2,
+                self._column_names,
+                self.parsec_rm_stages,
+            )
+        )
+        # Convert z to FeH if requested
+        met_n = "z  "
+        if self.z_to_FeH is not None:
+            self.met_age_dict["met"] = isochrone_loader.z_to_feh(
+                self.met_age_dict["met"], self.z_to_FeH
+            )
+            met_n = "FeH"
+        # Metallicity and age ranges
+        self.zmin = self.met_age_dict["met"].min()
+        self.zmax = self.met_age_dict["met"].max()
+        self.amin = self.met_age_dict["loga"].min()
+        self.amax = self.met_age_dict["loga"].max()
+
+        # Number of points per isochrone (for isochrones with EEPs this is the number
+        # of EEPs)
+        N_met, N_age, _, N_pts = raw_tracks.shape
+        self._print(f"Isochrones     : {self.isochs_model}", 1)
+        self._print(f"N_files        : {N_isoch_files}", 1)
+        self._print(f"N_mets         : {N_met}", 1)
+        self._print(f"N_ages         : {N_age}", 1)
+        # self._print(f"N_points       : {N_pts}", 1)
+        if self.z_to_FeH is not None:
+            self._print(f"Solar z value  : {self.z_to_FeH}", 1)
+        self._print(f"{met_n}  range     : [{self.zmin}, {self.zmax}]", 1)
+        self._print(f"loga range     : [{self.amin}, {self.amax}]", 1)
+        self._print(f"Magnitude      : {self.mag}", 1)
+        self._print(f"Color          : {self.color[0]}-{self.color[1]}", 1)
+        if self.color2 is not None:
+            self._print(f"Color2         : {self.color2[0]}-{self.color2[1]}", 1)
 
         # Add the first filter of each color to the theoretical isochrones, used to
         # obtain the photometry of the binary systems. Their secondary masses are
         # obtained for each synthetic star, from the mass-ratio distribution
         theor_tracks = pre.add_color_filters(
-            self.isochs.color,
-            self.isochs.color2,
-            self.isochs.theor_tracks,
-            self.isochs.color_filters,
+            self.color, self.color2, raw_tracks, color_filters
         )
+        del raw_tracks, color_filters
         q_dist = pre.mass_ratio_dist(self.gamma)
 
         # Index of the initial mass row of the synthetic clusters
         m_ini_idx = 2  # (0->mag, 1->color, 2->mass_ini)
-        if self.isochs.color2_effl is not None:
+        if self.color2 is not None:
             m_ini_idx = 3  # (0->mag, 1->color, 2->color2, 3->mass_ini)
 
         # Set tolerances for the ranges of the isochrones in `generate()`
         age_tol = 0.01
         met_tol = 0.001  # z
-        if self.isochs.z_to_FeH is not None:
+        if self.z_to_FeH is not None:
             met_tol = 0.01  # FeH
 
         if self.ext_law in ("GAIADR3",):
-            if (
-                self.isochs.magnitude_effl is not None
-                or self.isochs.color_effl is not None
-            ):
+            if self.magnitude_effl is not None or self.color_effl is not None:
                 warn(
                     f"Extinction law '{self.ext_law}' does not require effective lambda"
                     + " values for the magnitude and first color (assumed to be 'G' "
                     + "and 'BP-RP', respectively)."
                 )
 
-            if self.isochs.color2_effl is not None:
+            if self.color2_effl is not None:
                 raise ValueError(
                     f"\nExtinction law '{self.ext_law}' does not apply to the "
                     "second color.\nUse the 'CCMO' extinction law if you need to "
@@ -218,20 +348,20 @@ class Synthetic:
         # Get extinction coefficients for these filters (no rows for GAIADR3)
         ext_coefs = np.zeros((0, 4))
         if self.ext_law == "CCMO":
-            if self.isochs.magnitude_effl is None or self.isochs.color_effl is None:
+            if self.magnitude_effl is None or self.color_effl is None:
                 raise ValueError(
                     f"Extinction law '{self.ext_law}' requires effective lambda\n"
                     + "values for the magnitude and first color."
                 )
             ext_coefs = pre.ccmo_filter_coefs(
-                self.isochs.magnitude_effl,
-                self.isochs.color_effl,
-                self.isochs.color2_effl,
+                self.magnitude_effl,
+                self.color_effl,
+                self.color2_effl,
             )
 
         # IMF data used to draw the masses of the candidate stars of the synthetic
         # clusters (see generate.draw_candidates())
-        self._print("(Tabulating IMF)", 1)
+        # self._print("(Tabulating IMF)", 1)
         imf_x, imf_y, imf_cdf, imf_lut = pre.imf_cdf_tables(
             self.IMF_name, theor_tracks, m_ini_idx
         )
@@ -239,7 +369,7 @@ class Synthetic:
         # Data that defines the synthetic clusters, and the single entry point used to
         # generate them (one or many) and to evaluate their likelihood (Sampler)
         self._engine = SynthEngine(
-            met_age_dict=self.isochs.met_age_dict,
+            met_age_dict=self.met_age_dict,
             met_tol=met_tol,
             age_tol=age_tol,
             def_params=self.def_params,
@@ -264,6 +394,9 @@ class Synthetic:
         # Turn-off points used to define the BSS region, stored by the last call to
         # cluster_properties()
         self.turn_off_points: dict | None = None
+        # Young isochrones used to estimate the BSS masses, and the path they were
+        # loaded from, stored by cluster_properties() (see _young_isochs())
+        self._young_cache: tuple[str, np.ndarray] | None = None
 
         # Validate the default values with the same checks as the parameters of the
         # synthetic clusters. An invalid value is only an error if it is used
@@ -275,11 +408,11 @@ class Synthetic:
                 + "'params' when generating synthetic clusters"
             )
 
-        self._print(f"Default params : {self.def_params}", 1)
         self._print(f"Extinction law : {self.ext_law}", 1)
         self._print(f"Diff reddening : {self.DR_distribution}", 1)
         self._print(f"IMF            : {self.IMF_name}", 1)
         self._print(f"Gamma dist     : {self.gamma}", 1)
+        self._print(f"Default params : {self.def_params}", 1)
         self._print(f"Random seed    : {self.seed}", 1)
         self._print("Synthetic clusters object generated")
 
@@ -346,12 +479,12 @@ class Synthetic:
         mag, e_mag, color, e_color = values
 
         # Check that the number of colors match
-        if self.isochs.color2_effl is not None and cluster.color2 is None:
+        if self.color2 is not None and cluster.color2 is None:
             raise ValueError(
                 "Two colors were defined in 'Synthetic' but a single color\n"
                 + "was defined in 'cluster'."
             )
-        if self.isochs.color2_effl is None and cluster.color2 is not None:
+        if self.color2 is None and cluster.color2 is not None:
             raise ValueError(
                 "Two colors were defined in 'cluster' but a single color\n"
                 + "was defined in 'synthetic'."
@@ -621,13 +754,13 @@ class Synthetic:
 
         return D, D_std
 
-    def cluster_properties(
+    def cluster_properties(  # noqa: DOC503, RUF100
         self,
         model: dict[str, float],
         model_std: dict[str, float],
         N_models: int = 200,
         color_idx: int = 0,
-        isochs_young: Isochrones | None = None,
+        isochs_young_path: str | None = None,
         turn_off: Sequence[float] | None = None,
         radec_c: tuple[float, float] | None = None,
         rho_amb: float | None = None,
@@ -654,7 +787,7 @@ class Synthetic:
         - Primary mass (``mass_single``), and secondary mass (``mass_binar``) if
           binary systems were generated
         - Mass assuming the star is a blue straggler (``mass_bss``), if
-          ``isochs_young`` is given
+          ``isochs_young_path`` is given
         - Probabilities of being a single system, a binary system, or a blue
           straggler (``single_prob, binar_prob, bss_prob``; these add up to ``1``):
           the fractions of the synthetic clusters that classify the star as each.
@@ -720,10 +853,14 @@ class Synthetic:
             the BSS region). If two colors are defined, set to ``0`` to use the first
             color, or ``1`` to use the second color. Defaults to ``0``.
         :type color_idx: int
-        :param isochs_young: Isochrones object (same photometric system) that contains
-            isochrones with ``log(age)<=7``. These are used to estimate the
-            ``mass_bss`` values. If ``None``, these values are ``nan``
-        :type isochs_young: Isochrones | None
+        :param isochs_young_path: Path to the file or folder with isochrones that
+            contain ``log(age)<=7``, generated by the same service and for the same
+            photometric system as the main isochrones (they are loaded with the same
+            ``isochs_model``, ``mag`` and ``color`` arguments). These are used to
+            estimate the ``mass_bss`` values. If ``None``, these values are ``nan``.
+            The isochrones are loaded in the first call and kept for later calls with
+            the same path
+        :type isochs_young_path: str | None
         :param turn_off: Manual turn-off point that defines the BSS region, given as
             ``(color, magnitude, stddev_color, stddev_magnitude)`` in the color
             selected by ``color_idx``. If ``None``, the turn-off point of each
@@ -768,8 +905,10 @@ class Synthetic:
             - If ``turn_off`` does not contain four values or has negative STDDEVs,
               or ``galaxy_potential`` or ``disruption`` contain unknown keys
             - If ``rho_amb`` is not a finite value larger than zero
-            - If ``isochs_young`` contains no isochrones with ``log(age)<=7``
+            - If the isochrones in ``isochs_young_path`` contain no isochrones with
+              ``log(age)<=7``
             - If all the synthetic arrays generated are empty
+        :raises FileNotFoundError: If no files are found in ``isochs_young_path``
 
         :return: Dictionary with the keys ``stars`` (dictionary of per-star arrays:
             ``star_id`` if the :py:class:`Cluster` object contains it, ``mass_single,
@@ -815,8 +954,9 @@ class Synthetic:
             "galaxy_potential", cm.GALAXY_POTENTIAL, galaxy_potential
         )
         disrup = cm.merge_defaults("disruption", cm.DISRUPTION, disruption)
-        if isochs_young is not None and isochs_young.amin > 7:
-            raise ValueError("No isochrones with log(ages)<=7 found in 'isochs_young'")
+        isochs_young = None
+        if isochs_young_path is not None:
+            isochs_young = self._young_isochs(isochs_young_path)
 
         # Fill in the default values. New dictionaries are created so that the ones
         # passed by the user are not modified
@@ -962,7 +1102,7 @@ class Synthetic:
             synthcls,
             mass_infos,
             self._engine.m_ini_idx,
-            self.isochs.z_to_FeH,
+            self.z_to_FeH,
             radec_c,
             rho_amb,
             gal_pot,
@@ -1009,9 +1149,8 @@ class Synthetic:
             ``def_params`` argument of the :py:class:`Synthetic` object
         :type fit_params: dict
         :param color_idx: Index of the color to return. If ``0`` (default), the
-            first color. If ``1``, the second color (only if the
-            :py:class:`Isochrones <asteca.Isochrones>` object defines
-            ``color2``)
+            first color. If ``1``, the second color (only if ``color2`` was
+            defined)
         :type color_idx: int
         :param full_track: If ``True``, return the full isochrone (i.e.: do not apply
             the maximum mass cut)
@@ -1076,6 +1215,44 @@ class Synthetic:
         isochrone = np.array([isoch_mag, isochrone[color_idx + 1]])[:, msk]
 
         return isochrone
+
+    def _young_isochs(self, path: str) -> np.ndarray:
+        """Isochrones with ``log(age)<=7`` used to estimate the BSS masses in
+        :py:meth:`cluster_properties`, loaded from ``path`` with the same model and
+        filters as the main isochrones. They are kept for later calls with the same
+        path. The second color is not loaded, the BSS masses are estimated from the
+        magnitude and the first color only
+
+        :param path: Path to the file or folder with the young isochrones
+        :type path: str
+
+        :raises ValueError: If there are no isochrones with ``log(age)<=7``
+
+        :return: Young isochrones, see :py:func:`stellar_stats.young_isochrones`
+        :rtype: np.ndarray
+        """
+        if self._young_cache is not None and self._young_cache[0] == path:
+            return self._young_cache[1]
+
+        from .modules import isochrone_loader
+        from .modules.synthetic import stellar_stats as sst
+
+        tracks, _, met_age_dict, _ = isochrone_loader.load(
+            self.isochs_model,
+            path,
+            self.mag,
+            self.color,
+            None,
+            self._column_names,
+            self.parsec_rm_stages,
+        )
+        if met_age_dict["loga"].min() > 7:
+            raise ValueError(
+                f"No isochrones with log(ages)<=7 found in 'isochs_young_path': {path}"
+            )
+        isochs_young = sst.young_isochrones(met_age_dict, tracks)
+        self._young_cache = (path, isochs_young)
+        return isochs_young
 
     def _rand_floats(
         self, N_stars: int, N_min: int = 0, calibrated: bool = True

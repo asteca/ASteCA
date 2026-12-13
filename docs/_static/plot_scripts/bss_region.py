@@ -13,18 +13,12 @@ def main():
     # Same style as the plots in the tutorials
     plt.style.use("../asteca.mplstyle")
 
-    # Isochrones parameters
-    isochs = asteca.Isochrones(
-        model="parsec",
+    # Synthetic clusters parameters
+    synthcl = asteca.Synthetic(
+        isochs_model="parsec",
         isochs_path="../isochrones/parsec/gaia",
         mag="Gmag",
         color=("G_BPmag", "G_RPmag"),
-        verbose=3,
-    )
-
-    # Synthetic clusters parameters
-    synthcl = asteca.Synthetic(
-        isochs,
         ext_law="GAIADR3",
         seed=42519,
         verbose=3,

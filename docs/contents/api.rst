@@ -19,7 +19,6 @@ Classes
     :toctree: ../build/api
     :template: autosummary/class.rst
 
-    Isochrones
     Cluster
     Synthetic
     Sampler

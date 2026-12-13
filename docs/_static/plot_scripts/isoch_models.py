@@ -33,35 +33,32 @@ def main(seed=142):
     synthcl_dict = {}
     for i, isoch_model in enumerate(("parsec", "basti", "mist")):
         print("\nLoading:", isoch_model)
-        # Isochrones parameters
+        # Isochrones arguments of Synthetic
         if i == 0:
-            isochs = asteca.Isochrones(
-                model="parsec",
-                isochs_path="../isochrones/parsec",
-                mag="Gmag",
-                parsec_rm_stages=8,
-                color=("G_BPmag", "G_RPmag"),
-                verbose=3,
-            )
+            isochs = {
+                "isochs_model": "parsec",
+                "isochs_path": "../isochrones/parsec",
+                "mag": "Gmag",
+                "parsec_rm_stages": 8,
+                "color": ("G_BPmag", "G_RPmag"),
+            }
         elif i == 1:
-            isochs = asteca.Isochrones(
-                model="Basti",
-                isochs_path="../isochrones/basti",
-                mag="G",
-                color=("G_BP", "G_RP"),
-                verbose=3,
-            )
+            isochs = {
+                "isochs_model": "Basti",
+                "isochs_path": "../isochrones/basti",
+                "mag": "G",
+                "color": ("G_BP", "G_RP"),
+            }
         elif i == 2:
-            isochs = asteca.Isochrones(
-                model="MIST",
-                isochs_path="../isochrones/mist",
-                mag="Gaia_G_EDR3",
-                color=("Gaia_BP_EDR3", "Gaia_RP_EDR3"),
-                verbose=3,
-            )
+            isochs = {
+                "isochs_model": "MIST",
+                "isochs_path": "../isochrones/mist",
+                "mag": "Gaia_G_EDR3",
+                "color": ("Gaia_BP_EDR3", "Gaia_RP_EDR3"),
+            }
 
         synthcl = asteca.Synthetic(
-            isochs,
+            **isochs,
             ext_law="GAIADR3",
             def_params={"met": MET[isoch_model]},
             verbose=3,

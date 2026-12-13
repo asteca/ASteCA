@@ -213,8 +213,9 @@ def plot_chord():
     # Star at depth ell behind the front surface
     ax.plot([-h, x_star], [-rho, -rho], c=C_INT, lw=4, zorder=4)
     ax.scatter([x_star], [-rho], s=60, c=C_INT, ec="k", zorder=5)
-    ax.text((x_star - h) / 2, -rho + 0.06, r"$\ell$", ha="center", va="bottom",
-            fontsize=13)
+    ax.text(
+        (x_star - h) / 2, -rho + 0.06, r"$\ell$", ha="center", va="bottom", fontsize=13
+    )
     ax.annotate(
         r"star at depth $\ell$: $f = \ell\,/\,2R$ (requires $\ell \leq 2h$)",
         xy=(x_star, -rho - 0.05),
@@ -313,13 +314,6 @@ def plot_distr():
 
 
 def plot_cmd():
-    isochs = asteca.Isochrones(
-        model="parsec",
-        isochs_path="../isochrones/parsec",
-        mag="Gmag",
-        color=("G_BPmag", "G_RPmag"),
-        verbose=0,
-    )
     p0 = {"loga": 9.0, "met": 0.0152, "bf_min": 0.0, "bf_amp": 0.0, "dm": 9.0}
     Av, DR = 0.5, 1.0
     m_int, _, m_fg, _ = f_moments()
@@ -331,7 +325,14 @@ def plot_cmd():
     fig, axes = plt.subplots(1, 2, figsize=(10, 5.6), sharey=True)
     for ax, (title, method, av, dr, c, m) in zip(axes, panels):
         sc = asteca.Synthetic(
-            isochs, ext_law="GAIADR3", DR_distribution=method, seed=42, verbose=0
+            isochs_model="parsec",
+            isochs_path="../isochrones/parsec",
+            mag="Gmag",
+            color=("G_BPmag", "G_RPmag"),
+            ext_law="GAIADR3",
+            DR_distribution=method,
+            seed=42,
+            verbose=0,
         )
         mag, col = sc.generate(dict(p0, Av=av, DR=dr), N_stars=5000)[:2]
         ax.scatter(col, mag, s=6, c=c, alpha=0.45, lw=0)

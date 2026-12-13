@@ -1,6 +1,5 @@
 import warnings
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
 
 import numpy as np
 from scipy.spatial import KDTree
@@ -8,9 +7,6 @@ from scipy.spatial import KDTree
 from .. import HAS_NUMBA as _HAS_NUMBA
 from .. import njit
 from ..warn import warn
-
-if TYPE_CHECKING:
-    from ...isochrones import Isochrones
 
 
 def turn_off_points(
@@ -111,7 +107,7 @@ def per_star_properties(
     m_ini_idx: int,
     synthcls: list[np.ndarray],
     turn_off_points: dict,
-    isochs_young: "Isochrones | None",
+    isochs_young: np.ndarray | None,
     extrinsic_pars: dict,
     ext_law: str,
     ext_coefs: np.ndarray,
@@ -135,8 +131,9 @@ def per_star_properties(
     :param turn_off_points: Turn-off points of the synthetic clusters, see
         :py:func:`turn_off_points` and :py:func:`turn_off_points_from_user`
     :type turn_off_points: dict
-    :param isochs_young: Isochrones with ``log(age)<=7``, or ``None``
-    :type isochs_young: Isochrones | None
+    :param isochs_young: Isochrones with ``log(age)<=7`` (see
+        :py:func:`young_isochrones`), or ``None``
+    :type isochs_young: np.ndarray | None
     :param extrinsic_pars: Values and STDDEVs of the extrinsic parameters, and the
         valid range of each parameter (``values, stddevs, limits``)
     :type extrinsic_pars: dict
@@ -190,8 +187,7 @@ def per_star_properties(
             ext_law,
             ext_coefs,
             rng,
-            isochs_young.met_age_dict,
-            isochs_young.theor_tracks,
+            isochs_young,
         )
     else:
         warn("No young isochrones were provided, BSSs masses can not be estimated")
@@ -415,6 +411,32 @@ def bss_regions(
     return in_bss
 
 
+def young_isochrones(met_age_dict: dict, theor_tracks: np.ndarray) -> np.ndarray:
+    """Extract the isochrones with ``log(age)<=7``, used to estimate the masses of
+    the BSSs (see :py:func:`bss_masses`)
+
+    :param met_age_dict: Dictionary of metallicity and log(age) values
+    :type met_age_dict: dict
+    :param theor_tracks: Array of isochrones, as returned by
+        :py:func:`asteca.modules.isochrone_loader.load`
+    :type theor_tracks: np.ndarray
+
+    :return: Array of shape ``(Na, Nm, 3, Ni)``: number of ages, number of
+        metallicities, (magnitude, color, initial mass), number of interpolated
+        points
+    :rtype: np.ndarray
+    """
+    isoch_youngs_arrs = []
+    for al, agev in enumerate(met_age_dict["loga"]):
+        if agev <= 7:
+            mag_col = theor_tracks[:, al, :, :][:, :2, :]
+            mini = theor_tracks[:, al, :, :][:, -1, :]
+            isoch_youngs_arrs.append(
+                np.concatenate((mag_col, mini[:, None, :]), axis=1)
+            )
+    return np.array(isoch_youngs_arrs)
+
+
 def bss_masses(
     cluster_mag: np.ndarray,
     cluster_color: np.ndarray,
@@ -422,8 +444,7 @@ def bss_masses(
     ext_law: str,
     ext_coefs: np.ndarray,
     rng: np.random.Generator,
-    met_age_dict: dict,
-    theor_tracks: np.ndarray,
+    isochs_young: np.ndarray,
     N_models: int = 100,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
@@ -443,10 +464,9 @@ def bss_masses(
     :type ext_coefs: np.ndarray
     :param rng: Random number generator.
     :type rng: np.random.Generator
-    :param met_age_dict: Dictionary of metallicity and log(age) values
-    :type met_age_dict: dict
-    :param theor_tracks: Array of isochrones
-    :type theor_tracks: np.ndarray
+    :param isochs_young: Isochrones with ``log(age)<=7``, shape ``(Na, Nm, 3, Ni)``
+        (see :py:func:`young_isochrones`)
+    :type isochs_young: np.ndarray
     :param N_models: Number of models to use in the estimation of BSS masses
     :type N_models: int
 
@@ -456,27 +476,13 @@ def bss_masses(
     from . import generate as gen
     from . import precompute as pre
 
-    # Extract young isochrones. Shape of 'isoch_youngs_arrs' is (Na, Nm, Nc, Ni):
-    # Na: Number of ages
-    # Nm: Number of metallicities
-    # Nc: 3 (magnitude, color, initial mass)
-    # Ni: Number of interpolated points
-    isoch_youngs_arrs = []
-    for al, agev in enumerate(met_age_dict["loga"]):
-        if agev <= 7:
-            mag_col = theor_tracks[:, al, :, :][:, :2, :]
-            mini = theor_tracks[:, al, :, :][:, -1, :]
-            isoch_youngs_arrs.append(
-                np.concatenate((mag_col, mini[:, None, :]), axis=1)
-            )
-
     # Dummy values
     dr_frac = np.array([])
     # Set DR=0 to avoid disrupting the isochrone.
     dr = 0.0
 
     # Sample extrinsic parameter values
-    Na, Nm = [int(_) for _ in np.shape(isoch_youngs_arrs)[:2]]
+    Na, Nm = isochs_young.shape[:2]
     N_samples = max(1, int(N_models / (Na * Nm) + 1))
     # Truncated to the valid ranges of the parameters
     sampled_models = {
@@ -499,7 +505,7 @@ def bss_masses(
     # One column per isochrone/model realization, valid stars only.
     masses = []
 
-    for isoch_age in isoch_youngs_arrs:
+    for isoch_age in isochs_young:
         for isochrone in isoch_age:
             for rv, av, dm in zip(
                 sampled_models["Rv"],

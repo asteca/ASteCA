@@ -25,16 +25,16 @@ def main():
     # Hide the poor match warnings of cmd_overlap()
     warnings.simplefilter("ignore")
 
-    isochs = asteca.Isochrones(
-        model="parsec",
+    synthcl = asteca.Synthetic(
+        isochs_model="parsec",
         isochs_path="../isochrones/parsec",
         mag="Gmag",
         color=("G_BPmag", "G_RPmag"),
         magnitude_effl=6390.7,
         color_effl=(5182.58, 7825.08),
+        seed=457304,
         verbose=0,
     )
-    synthcl = asteca.Synthetic(isochs, seed=457304, verbose=0)
 
     obs_df = pd.read_csv("../cluster.csv")
     msk = np.isfinite(obs_df[["Gmag", "BP-RP", "e_Gmag", "e_BP-RP"]]).all(axis=1)

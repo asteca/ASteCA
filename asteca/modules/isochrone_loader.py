@@ -148,6 +148,29 @@ def load(
     return theor_tracks, color_filters, met_age_dict, len(f_paths)
 
 
+def z_to_feh(met: np.ndarray, z_solar: float) -> np.ndarray:
+    """Convert metallicity values from z to [Fe/H], rounding them to the smallest
+    number of decimals (at least 4) that keeps them all distinct
+
+    :param met: Metallicity values (z) of the isochrones
+    :type met: np.ndarray
+    :param z_solar: Solar metallicity (z) of the isochrones
+    :type z_solar: float
+
+    :return: Metallicity values as [Fe/H]
+    :rtype: np.ndarray
+    """
+    feh = np.log10(met / z_solar)
+    N_old = len(feh)
+    round_n = 4
+    while True:
+        feh_r = np.round(feh, round_n)
+        # If no duplicated values exist after rounding
+        if len(set(feh_r)) == N_old:
+            return feh_r
+        round_n += 1
+
+
 def get_columns(
     column_names: dict | None,
     model: str,

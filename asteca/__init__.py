@@ -3,7 +3,6 @@ from contextlib import suppress
 from pathlib import Path
 
 from .cluster import Cluster
-from .isochrones import Isochrones
 from .modules import HAS_NUMBA
 from .modules.warn import warn
 from .sampler import Sampler
@@ -20,7 +19,6 @@ if not HAS_NUMBA:
 # The order of this list sets the order of the classes in the API documentation, so
 # it is not sorted alphabetically
 __all__ = [  # noqa: RUF022
-    "Isochrones",
     "Cluster",
     "Synthetic",
     "Sampler",

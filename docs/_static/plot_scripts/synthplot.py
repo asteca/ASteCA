@@ -9,9 +9,9 @@ def main():
     # Same style as the plots in the tutorials
     plt.style.use("../asteca.mplstyle")
 
-    # Isochrones parameters
-    isochs = asteca.Isochrones(
-        model="parsec",
+    # Synthetic clusters parameters (default extinction law, CCMO)
+    synthcl = asteca.Synthetic(
+        isochs_model="parsec",
         isochs_path="../isochrones/parsec",
         mag="Gmag",
         color=("G_BPmag", "G_RPmag"),
@@ -19,10 +19,8 @@ def main():
         magnitude_effl=6390.7,
         color_effl=(5182.58, 7825.08),
         verbose=3,
+        seed=142,
     )
-
-    # Synthetic clusters parameters (default extinction law, CCMO)
-    synthcl = asteca.Synthetic(isochs, seed=142)
 
     # The synthetic cluster is not calibrated: no photometric uncertainties are added
     # Same parameters as the example in synthetic_mod.rst
