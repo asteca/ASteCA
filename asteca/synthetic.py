@@ -451,6 +451,10 @@ class Synthetic:
         bins set from Knuth's rule, see :ref:`ref_binning`), used by the likelihood of the
         :py:class:`asteca.Sampler` (see :ref:`sampler_module`).
 
+        Calibration and CMD overlap use only stars with a finite magnitude and
+        finite values in every defined color. The original rows are retained for
+        :py:meth:`cluster_properties`.
+
         The random values used to generate the synthetic clusters are drawn for the
         number of stars of the observed cluster, from the object's seed, so the
         results for a cluster do not depend on the clusters calibrated before.
@@ -465,6 +469,8 @@ class Synthetic:
             - If required 'Cluster' attributes are missing
             - If the number of colors defined in the :py:class:`Cluster` and
               :py:class:`Synthetic` objects do not match
+            - If fewer than four stars have complete photometry, or a required
+              uncertainty has no finite values among those stars
         """
         from .modules.synthetic import likelihood as lh
         from .modules.synthetic import precompute as pre
@@ -490,13 +496,18 @@ class Synthetic:
                 + "was defined in 'synthetic'."
             )
 
-        # Likelihood used by asteca.Sampler, with the defined colors
-        lkl = lh.Tremmel(mag, [c for c in (color, cluster.color2) if c is not None])
-
-        # Random values sized for this cluster (at least as many as observed stars,
-        # including those with nan photometry, for error_distribution())
-        N_stars = cluster.N_stars - cluster.N_nan_phot
-        rand_floats = self._rand_floats(N_stars, N_min=mag.size)
+        # All Hess diagrams and the synthetic clusters must use the same stars.
+        colors = [c for c in (color, cluster.color2) if c is not None]
+        valid = np.isfinite([mag, *colors]).all(axis=0)
+        fit_mag = mag[valid]
+        fit_colors = [c[valid] for c in colors]
+        N_stars = fit_mag.size
+        if N_stars < 4:
+            raise ValueError(
+                "Knuth binning requires at least 4 stars with valid photometry"
+            )
+        lkl = lh.Tremmel(fit_mag, fit_colors)
+        rand_floats = self._rand_floats(N_stars)
 
         # All the data is obtained before it is stored, so that the object is left
         # unchanged if any step fails. The synthetic clusters have the number of
@@ -504,13 +515,18 @@ class Synthetic:
         engine = dataclasses.replace(
             self._engine,
             rand_floats=rand_floats,
-            max_mag=float(np.nanmax(mag)),
+            max_mag=float(fit_mag.max()),
             err_dist=pre.error_distribution(
-                mag, e_mag, e_color, cluster.e_color2, rand_floats["norm"][1]
+                fit_mag,
+                e_mag[valid],
+                e_color[valid],
+                cluster.e_color2[valid] if cluster.e_color2 is not None else None,
+                rand_floats["norm"][1],
             ),
             N_synth=N_stars,
         )
         obs = ObservedData(
+            fit_cmd=(fit_mag, fit_colors[0]),
             mag=mag,
             e_mag=e_mag,
             colors=[color, cluster.color2],
@@ -713,7 +729,7 @@ class Synthetic:
         # isochrone, synth_clust = self._synth_one(params, isoch_flag=True)
         _, synth_clust = self._synth_one(params, isoch_flag=False)
 
-        D, D_std = lh.cmd_overlap(obs.mag, obs.colors[0], synth_clust, h_mag, h_col)
+        D, D_std = lh.cmd_overlap(*obs.fit_cmd, synth_clust, h_mag, h_col)
 
         # Poor fit: D above the threshold of a good fit, and too large to be a
         # fluctuation of a correct model
@@ -1254,9 +1270,7 @@ class Synthetic:
         self._young_cache = (path, isochs_young)
         return isochs_young
 
-    def _rand_floats(
-        self, N_stars: int, N_min: int = 0, calibrated: bool = True
-    ) -> dict:
+    def _rand_floats(self, N_stars: int, calibrated: bool = True) -> dict:
         """Random values used to generate synthetic clusters of ``N_stars`` stars,
         drawn from the object's seed (see :py:func:`precompute.draw_rand_floats`).
 
@@ -1268,8 +1282,6 @@ class Synthetic:
 
         :param N_stars: Number of synthetic stars
         :type N_stars: int
-        :param N_min: Minimum number of values
-        :type N_min: int
         :param calibrated: If ``True``, the synthetic clusters have a magnitude cut
         :type calibrated: bool
 
@@ -1285,7 +1297,6 @@ class Synthetic:
             # The random values (including the windows of each IMF node) depend on
             # this number, so it must not change
             N_cand = max(int(N_stars) + int(N_stars) // 2 + 10, N_isoch)
-        N_cand = max(N_cand, int(N_min))
         return pre.draw_rand_floats(self.seed, N_cand, N_z * N_a)
 
     def _sized_engine(self, N_stars: int) -> SynthEngine:

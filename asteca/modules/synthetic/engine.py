@@ -367,6 +367,9 @@ class ObservedData:
     The data that defines its synthetic clusters (maximum magnitude, error
     distribution, number of stars) is stored in the :py:class:`SynthEngine`
 
+    :ivar fit_cmd: Magnitude and first color of stars with complete photometry,
+        used for CMD overlap. The per-star arrays below retain the original rows.
+    :vartype fit_cmd: tuple[np.ndarray, np.ndarray]
     :ivar mag: Magnitudes
     :vartype mag: np.ndarray
     :ivar e_mag: Magnitude uncertainties
@@ -385,6 +388,7 @@ class ObservedData:
     :vartype lkl: Tremmel
     """
 
+    fit_cmd: tuple[np.ndarray, np.ndarray]
     mag: np.ndarray
     e_mag: np.ndarray
     colors: list

@@ -60,8 +60,8 @@ class Sampler:
     :ref:`sampler_module`). The models are evaluated in batches, which is faster than
     one at a time if `numba <https://numba.pydata.org/>`__ is installed. The
     parameters that are not included in ``priors`` keep the default values of the
-    ``synthcl`` object, and the differential reddening model is that of the
-    ``synthcl`` object when :py:meth:`run` is called (see
+    ``synthcl`` object at sampler creation. The differential reddening model is
+    taken from the ``synthcl`` object when :py:meth:`run` is first called (see
     :py:attr:`asteca.Synthetic.DR_distribution`). It is stored in the
     ``DR_distribution`` attribute of the sampler.
 
@@ -78,8 +78,9 @@ class Sampler:
         or ``(dist, min, max)``: a frozen ``scipy.stats`` continuous distribution
         truncated to ``[min, max]`` (and renormalized), e.g.:
         ``{"loga": (7.0, 9.5), "met": (stats.norm(0.0, 0.15), -1.0, 0.5)}``. The
-        limits must be finite and valid values of the parameters (see
-        :ref:`sampler_priors`)
+        limits must be finite and valid values of the parameters. Fit only
+        parameters that affect the model (see :ref:`sampler_priors`). Fitting
+        ``Rv`` requires ``CCMO`` and a model that allows nonzero extinction.
     :type priors: dict[str, tuple]
     :param temperature: Likelihood temperature, the log-likelihood is divided by
         this value. Values larger than ``1`` widen the posterior (by a factor of about
@@ -111,8 +112,9 @@ class Sampler:
 
     :raises ValueError: If any of the attributes is not recognized as a valid
         option (including a prior that is not one of the two forms above, a
-        distribution with no probability mass within its limits), if ``synthcl`` was
-        not calibrated, or if ``n_threads`` is not ``None`` or an integer between
+        distribution with no probability mass within its limits, or an inactive
+        parameter), if ``synthcl`` was not calibrated, or if ``n_threads`` is
+        not ``None`` or an integer between
         ``1`` and ``NUMBA_NUM_THREADS`` (only checked with numba installed).
     """
 
@@ -127,9 +129,9 @@ class Sampler:
         verbose: int = 1,
     ) -> None:
         self.synthcl = synthcl
-        # Differential reddening model of the synthetic clusters, set by the first
-        # call to run()
-        self.DR_distribution: str | None = None
+        # Fixed at the first call to run(), including a time-limited warm-up.
+        self._DR_distribution: str | None = None
+        self._run_temperature: float | None = None
         from .modules.smc import _as_count
 
         self.n_effective = _as_count("n_effective", n_effective, 1)
@@ -151,9 +153,10 @@ class Sampler:
         self._engine = synthcl._engine
         self._check_args(temperature)
 
-        # A legacy RandomState is used so that the results match those of pocoMC
-        # (with precondition=False) for the same seed
-        self.rng = np.random.RandomState(self.seed)
+        # Preserve the legacy stream for 32-bit seeds. For larger seeds, MT19937
+        # uses SeedSequence to initialize its state from all the seed bits.
+        seed = self.seed if self.seed < 2**32 else np.random.MT19937(self.seed)
+        self.rng = np.random.RandomState(seed)
 
         # Best solution found during the run (largest log-likelihood), returned by
         # summary()
@@ -184,6 +187,11 @@ class Sampler:
         self._print(f"n_active       : {self.n_active}", 1)
         self._print(f"Threads        : {self._n_threads_str()}", 1)
         self._print(f"Random seed    : {self.seed}", 1)
+
+    @property
+    def DR_distribution(self) -> str | None:
+        """Differential reddening model of the fit, or ``None`` before the first run."""
+        return self._DR_distribution
 
     def _n_threads_str(self) -> str:
         """Number of threads used to evaluate each batch, for the verbose output"""
@@ -222,6 +230,32 @@ class Sampler:
             corners = self._engine.validate_params(dict(zip(self.names, self.bounds)))
         except ValueError as err:
             raise ValueError(f"Invalid 'priors': {err}") from None
+
+        # Each corner includes the fixed defaults as well as the prior limits.
+        low, high = (dict(zip(FULL_PARAMS, row)) for row in corners)
+        if "Rv" in self.names:
+            if self._engine.ext_law == "GAIADR3":
+                raise ValueError(
+                    "Invalid 'priors': cannot fit 'Rv' with GAIADR3, which ignores it"
+                )
+            if high["Av"] == high["DR"] == 0:
+                raise ValueError(
+                    "Invalid 'priors': cannot fit 'Rv' when Av and DR are both fixed "
+                    + "at zero"
+                )
+        for name in ("met", "loga"):
+            if name in self.names and len(self._engine.met_age_dict[name]) == 1:
+                raise ValueError(
+                    f"Invalid 'priors': cannot fit '{name}' with a single grid value"
+                )
+        if low["bf_min"] >= 1:
+            for name in ("bf_min", "bf_amp"):
+                if name in self.names:
+                    raise ValueError(
+                        f"Invalid 'priors': cannot fit '{name}' when bf_min is "
+                        + "always >= 1"
+                    )
+
         # Parameters of the models evaluated by _log_lkl_batch(): the default values, with
         # the sampled ones in the columns of the fitted parameters
         self._P_default = corners[0]
@@ -242,18 +276,7 @@ class Sampler:
             # Few fitted parameters and few stars, see AUTO_FEW_PARAMS_FACTOR
             if len(self.names) <= AUTO_FEW_PARAMS_MAX and N <= AUTO_FEW_PARAMS_N:
                 temperature *= AUTO_FEW_PARAMS_FACTOR
-        # A finite number > 0: an infinite temperature would sample the prior, and a
-        # bool is not a number
-        if (
-            isinstance(temperature, (bool, np.bool_))
-            or not isinstance(temperature, (int, float, np.integer, np.floating))
-            or not (np.isfinite(temperature) and temperature > 0)
-        ):
-            raise ValueError(
-                "'temperature' must be a finite number larger than 0 or 'auto', got "
-                + f"{temperature!r}"
-            )
-        self.temperature = float(temperature)
+        self.temperature = self._validate_temperature(temperature)
         if self.n_active < 2 or self.n_effective < self.n_active:
             raise ValueError("Must have 'n_effective' >= 'n_active' >= 2")
 
@@ -280,6 +303,28 @@ class Sampler:
                     + f"NUMBA_NUM_THREADS={max_threads}"
                 )
 
+    @staticmethod
+    def _validate_temperature(temperature: float, allow_auto: bool = True) -> float:
+        """Validated numeric temperature. ``allow_auto`` only sets the error message:
+        'auto' is resolved to a number at sampler creation, so it is not a valid
+        value of the ``temperature`` attribute checked by :py:meth:`run`"""
+        if (
+            isinstance(temperature, (bool, np.bool_))
+            or not isinstance(temperature, (int, float, np.integer, np.floating))
+            or not (np.isfinite(temperature) and temperature > 0)
+        ):
+            if allow_auto:
+                raise ValueError(
+                    "'temperature' must be a finite number larger than 0 or 'auto', "
+                    + f"got {temperature!r}"
+                )
+            raise ValueError(
+                "The 'temperature' attribute must be a finite number larger than 0, "
+                + f"got {temperature!r}. 'auto' is only resolved when the Sampler is "
+                + "created"
+            )
+        return float(temperature)
+
     def _log_lkl_batch(self, params_arr: np.ndarray) -> np.ndarray:
         """Vectorized log-likelihood, ``params_arr`` has shape
         ``(n_particles, n_dim)``"""
@@ -289,11 +334,12 @@ class Sampler:
         P[:, self._P_cols] = params_arr
         # Differential reddening model of this run, set by run()
         assert self.DR_distribution is not None
+        assert self._run_temperature is not None
         lnl = self._engine.log_lkl_batch(
             P,
             self.DR_distribution,
             self._lkl,
-            self.temperature,
+            self._run_temperature,
             self.n_threads,
         )
         lnl = np.asarray(lnl, dtype=float)
@@ -311,7 +357,7 @@ class Sampler:
         # if no synthetic star falls in any bin of the observed Hess diagram, or
         # if the synthetic cluster is empty ('d = 10'). The small tolerance absorbs
         # the rounding of the conversion
-        dist = self._lkl.distance(lnl, self.temperature)
+        dist = self._lkl.distance(lnl, self._run_temperature)
         self._n_lnl += lnl.size
         self._n_lnl_no_overlap += int(np.sum(dist >= 1.0 - 1e-9))
 
@@ -358,15 +404,16 @@ class Sampler:
         The synthetic clusters are generated with the differential reddening model of
         the ``synthcl`` object (see :py:attr:`asteca.Synthetic.DR_distribution`) at
         the time of the first call, stored in the ``DR_distribution`` attribute.
+        Keep this model and the likelihood temperature unchanged when continuing
+        a run. Create a new sampler to change either setting.
 
         A warning is issued if more than half of the likelihood evaluations (of all
         the calls so far) used synthetic clusters that do not overlap the observed
         one: no synthetic star falls in any bin of the observed Hess diagram, or the
         synthetic cluster is empty (e.g.: all its stars are fainter than the maximum
         magnitude). These models get a 'no match' distance ``>= 1`` (see :ref:`plr`)
-        instead of a likelihood, and do not bias the posterior, but most of the prior
-        volume can not reproduce the cluster: narrower priors would make the run
-        faster.
+        that penalizes their contribution to the posterior. Narrower priors
+        may make the run faster.
 
         A warning is also issued if the MCMC moves of the last iteration accepted so
         few of the proposed steps that a particle had more than a ``10%`` probability
@@ -393,8 +440,10 @@ class Sampler:
 
         - ``n_iter``: number of iterations.
         - ``n_calls``: number of likelihood evaluations.
-        - ``logz``: estimate of the log-evidence, which can be used to compare models
-          fitted to the same observed cluster.
+        - ``logz``: estimated log normalizing constant of the prior times the
+          relative, temperature-scaled likelihood, including no-overlap penalties.
+          Compare values only for identical data, binning, likelihood conventions
+          and temperature. The automatic temperature can differ between fits.
         - ``timed_out``: whether the last call was stopped by ``max_time``.
         - ``DR_distribution``: differential reddening model of the fit.
 
@@ -409,8 +458,8 @@ class Sampler:
             for no limit (``inf`` is also accepted, as no limit)
         :type max_time: float | None
 
-        :raises ValueError: If the run is continued after changing the differential
-            reddening model of the ``synthcl`` object, if ``n_total`` is not a whole
+        :raises ValueError: If the run is continued after changing the likelihood
+            temperature or differential reddening model, if ``n_total`` is not a whole
             number of at least ``1``, or if ``max_time`` is not ``None`` or a positive
             number
         """
@@ -430,8 +479,15 @@ class Sampler:
 
         # The model can not change within a run (the samples of all the iterations
         # are combined)
-        if self.DR_distribution is None:
-            self.DR_distribution = self.synthcl.DR_distribution
+        temperature = self._validate_temperature(self.temperature, allow_auto=False)
+        if self._run_temperature is None:
+            self._run_temperature = temperature
+            self._DR_distribution = self.synthcl.DR_distribution
+        elif temperature != self._run_temperature:
+            raise ValueError(
+                "The likelihood temperature changed since this run started. Restore "
+                + f"temperature={self._run_temperature:g} or create a new Sampler object"
+            )
         elif self.synthcl.DR_distribution != self.DR_distribution:
             raise ValueError(
                 "The differential reddening model of the 'synthcl' object changed "
@@ -450,7 +506,7 @@ class Sampler:
         self.logz = float(self._smc.logz)
         # Normalized distance of the best solution, from 0 (exact match) to 1 (no
         # overlap), see likelihood.Tremmel.log_lkl()
-        best_dist = float(self._lkl.distance(self._best_lnl, self.temperature))
+        best_dist = float(self._lkl.distance(self._best_lnl, self._run_temperature))
 
         self._print(f"Iterations     : {self.n_iter}", 1)
         self._print(f"Likelihood calls: {self.n_calls}", 1)
@@ -509,8 +565,8 @@ class Sampler:
                 "The likelihood is zero (synthetic clusters that could not be "
                 + "generated) on most of the prior: "
                 + f"{self._smc.n_ess_jumps} iteration(s) could not reach the target "
-                + "ESS. The evidence is unreliable and parts of the posterior may be "
-                + "missing"
+                + "ESS. The logz estimate is unreliable and parts of the posterior "
+                + "may be missing"
             )
         no_overlap_frac = self._n_lnl_no_overlap / max(self._n_lnl, 1)
         if no_overlap_frac > NO_OVERLAP_WARN:
@@ -573,8 +629,12 @@ class Sampler:
             samples, 50, axis=0, weights=weights, method="inverted_cdf"
         )
         try:
+            # Use the same fixed values as _log_lkl_batch() even if the
+            # Synthetic object's defaults have changed since sampler creation.
+            params = self._P_default.copy()
+            params[self._P_cols] = median
             D, D_std = self.synthcl.cmd_overlap(
-                dict(zip(self.names, map(float, median)))
+                dict(zip(FULL_PARAMS, map(float, params)))
             )
         except ValueError as err:
             warn(
@@ -641,11 +701,11 @@ class Sampler:
 
         Effective sample size of the run (diagnoses the sampling):
 
-        - ``ess_unique``: effective sample size of the posterior, i.e.: the number
-          of independent samples it is equivalent to, counting identical samples
-          once. The run continues until it reaches the ``n_total`` value passed
-          to :py:meth:`run`; a lower value means that the
-          run stopped earlier (iteration limit or ``max_time``).
+        - ``ess_unique``: Kish effective sample size after adding the weights of
+          identical posterior samples. It measures weight concentration. It cannot
+          account for correlations between distinct samples or detect missed modes.
+          A value below ``n_total`` means the run stopped early (iteration limit or
+          ``max_time``).
 
         Goodness of fit (diagnoses the model: a well sampled posterior can still be
         a poor fit), computed at the end of :py:meth:`run`:

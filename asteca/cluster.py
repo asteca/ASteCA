@@ -199,7 +199,7 @@ class Cluster:
         if not cols_read:
             raise ValueError("No column names defined for cluster")
 
-        # Count photometric nan values
+        # Count the stars with non-finite (nan or inf) photometry
         nan_phot = self._count_nan_phot()
         self.N_nan_phot = nan_phot
 
@@ -218,13 +218,14 @@ class Cluster:
             print(mssg)
 
     def _count_nan_phot(self) -> int:
-        """Count the stars with a nan value in any of the photometric arrays (a star
-        with nan values in several arrays is counted once)"""
+        """Count the stars with a non-finite value (nan or inf) in any of the
+        photometric arrays (a star with such values in several arrays is counted once).
+        These are the stars excluded by :py:meth:`asteca.Synthetic.calibrate`"""
         msk = None
         for arr in (self.mag, self.color, self.color2):
             if arr is not None:
-                nan_arr = np.isnan(arr)
-                msk = nan_arr if msk is None else msk | nan_arr
+                bad_arr = ~np.isfinite(arr)
+                msk = bad_arr if msk is None else msk | bad_arr
         if msk is None:
             return 0
         return int(msk.sum())
@@ -974,7 +975,7 @@ class Cluster:
 
         new_cluster.N_stars = int(msk.sum())
         new_cluster.N_cluster = new_cluster.N_stars
-        # Count the nan values in the photometry of the selected stars only (the
+        # Count the non-finite values in the photometry of the selected stars only (the
         # value copied above is that of the full field)
         new_cluster.N_nan_phot = new_cluster._count_nan_phot()
         self._print("New Cluster object created", 1)

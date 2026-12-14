@@ -597,7 +597,7 @@ def error_distribution(
     """Extract the magnitude and color(s) uncertainties to use as error model for the
     synthetic clusters.
 
-    :param mag: Array of magnitudes.
+    :param mag: Array of magnitudes, all finite.
     :type mag: np.ndarray
     :param e_mag: Array of magnitude uncertainties.
     :type e_mag: np.ndarray
@@ -608,23 +608,31 @@ def error_distribution(
     :param rand_norm_vals: Array of random normal values.
     :type rand_norm_vals: np.ndarray
 
+    :raises ValueError: If a photometric uncertainty has no finite values
+
     :returns: Error distributions, one row per magnitude and color
     :rtype: np.ndarray
     """
 
-    def filnans(data):
-        msk = np.isnan(data)
-        if msk.any() and (~msk).any():
+    def interpolate(data, name):
+        """Replace the non-finite uncertainties by interpolating the finite ones in
+        magnitude (the values at the ends are used outside their range)"""
+        msk = ~np.isfinite(data)
+        if msk.all():
+            raise ValueError(
+                f"No finite '{name}' values for stars with valid photometry"
+            )
+        if msk.any():
             data = np.array(data, copy=True)
-            data[msk] = np.interp(np.flatnonzero(msk), np.flatnonzero(~msk), data[~msk])
+            # np.interp() requires increasing magnitudes
+            i_sort = np.argsort(mag[~msk], kind="stable")
+            data[msk] = np.interp(mag[msk], mag[~msk][i_sort], data[~msk][i_sort])
         return data
 
-    # Replace nan values with interpolated values
-    mag = filnans(mag)
-    e_mag = filnans(e_mag)
-    e_colors = [filnans(e_color)]
+    e_mag = interpolate(e_mag, "e_mag")
+    e_colors = [interpolate(e_color, "e_color")]
     if e_color2 is not None:
-        e_colors += [filnans(e_color2)]
+        e_colors.append(interpolate(e_color2, "e_color2"))
 
     # The minus generates reversed sorting in magnitude. This is important so that
     # synthetic clusters with a smaller magnitude range are assigned uncertainties

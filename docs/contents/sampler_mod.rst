@@ -43,9 +43,20 @@ included keep the default values of the ``synthcl`` object:
     # Run the sampler with the default settings, n_total can be modified here
     sampler.run()
 
-The run ends when the posterior samples contain the equivalent of at least ``n_total``
-independent distinct points (see :ref:`sampler_stop`). Calling
-:py:meth:`asteca.Sampler.run` again with a larger ``n_total`` continues the run.
+The target is to reach the posterior and obtain ``ess_unique`` of at least
+``n_total`` (see :ref:`sampler_stop`). Calling :py:meth:`asteca.Sampler.run` again
+with a larger ``n_total`` continues the run. The sampler uses the calibration and
+fixed parameter values from its creation. The first call fixes the likelihood
+temperature and differential reddening model for all subsequent calls, even if
+the call times out. Create a new sampler to change the fit.
+
+The sampler rejects priors for parameters that cannot affect the model.
+
+- ``Rv`` requires the ``CCMO`` extinction law. At least one of ``Av`` and ``DR``
+  must be fitted or fixed above zero.
+- Fitting ``met`` or ``loga`` requires multiple grid values along that dimension.
+- If ``bf_min`` is always at least one, every system is binary. In that case
+  neither ``bf_min`` nor ``bf_amp`` can be fitted.
 
 Each parameter prior is either:
 
@@ -105,17 +116,28 @@ importance weights, or resampled to equally weighted samples with ``resample=Tru
 (e.g.: for a corner plot). The columns follow the order of the ``priors`` dictionary.
 
 After a run, the ``sampler`` object stores the number of iterations (``n_iter``) and
-likelihood calls (``n_calls``), the log-evidence estimate (``logz``), which can be
-used to compare models fitted to the same observed cluster, whether the run was
-stopped by ``max_time`` (``timed_out``), and the differential reddening model of the
-fit (``DR_distribution``).
+likelihood calls (``n_calls``), the estimated log normalizing constant (``logz``),
+whether ``max_time`` stopped the run (``timed_out``), and the differential
+reddening model of the fit (``DR_distribution``).
+
+``logz`` estimates :math:`\log\int \pi(\theta)\exp[\ell(\theta)]\,d\theta`,
+where :math:`\pi` is the normalized prior and :math:`\ell` is the relative
+log-likelihood used by the sampler, including the no-overlap penalties and
+division by the likelihood temperature (see :ref:`plr`). This temperature
+remains in effect when the SMC inverse temperature reaches one.
+
+Compare ``logz`` values only for the same observed stars, bands, binning,
+likelihood definition, normalization and temperature. Check ``sampler.temperature``
+because ``"auto"`` can select different temperatures for different numbers of
+fitted parameters on the same data. Differences between these scores do not
+in general give log Bayes factors for the original Poisson model.
 
 .. note::
 
-    A warning is issued for each parameter whose posterior is multimodal
-    (the median, mean and percentiles then do not describe a single
-    solution), or piles up against a limit of its prior (the prior is
-    probably too narrow, or the solution may lie outside the isochrone grid).
+    ``summary()`` warns when it detects signs of multiple modes or strong
+    skewness in the samples. Inspect the posterior before interpreting the
+    median and percentiles as a single solution. A separate warning indicates
+    when samples pile up against a prior limit or the edge of the isochrone grid.
     Limits at the lowest valid value of a parameter (e.g.: ``Av=0``) are
     not checked.
 
@@ -123,9 +145,9 @@ To assess whether the fitted synthetic cluster is a good representation of the
 observed one, the goodness of fit :math:`D` of :py:meth:`asteca.Synthetic.cmd_overlap`
 (see :ref:`cmd_overlap`) is computed at the end of each run for the synthetic cluster
 generated with the posterior medians, with a warning if the fit is poor. It is
-returned as ``D`` and ``D_std`` by :py:meth:`asteca.Sampler.summary`. While
-``ess_unique`` diagnoses the sampling, ``D`` diagnoses the model: a well sampled
-posterior can still be a poor fit. Call :py:meth:`asteca.Synthetic.cmd_overlap`
+returned as ``D`` and ``D_std`` by :py:meth:`asteca.Sampler.summary`. A fit
+with a high ``ess_unique`` can still give a poor match to the observed cluster.
+Call :py:meth:`asteca.Synthetic.cmd_overlap`
 directly for other parameters (e.g.: ``best_params``) or kernel widths.
 
 See the :ref:`paramfit_sampler_ntbk` tutorial for a complete example.
@@ -532,11 +554,12 @@ are run until it is reached, at most ``40`` per call to :py:meth:`asteca.Sampler
 (a warning is issued if that limit is reached first). pocoMC uses the ESS of the
 weights instead, which counts the copies of the same point as independent samples.
 
-Only the time at which the run ends changes: the moves and the weights of the samples
-are the same, and the iterations shared by two runs that differ only in their
-stopping rule are identical. Like pocoMC's rule, it depends on the samples obtained so
-far, which is the usual way of ending an SMC or MCMC run and does not bias the results
-beyond the noise of a finite sample.
+If :math:`W_j` is the sum of the normalized weights at distinct point :math:`j`,
+the Kish effective sample size is :math:`1 / \sum_j W_j^2`. It measures how
+concentrated the weights are. Distinct points can still be correlated through
+resampling and MCMC moves, so this value cannot tell you how many independent
+draws you have. A run can reach its target while missing an entire posterior
+mode. Increasing ``n_total`` alone may only refine the modes already found.
 
 With pocoMC's rule and ``n_total=512``, a test with 20 UCC clusters gave about 140
 distinct points in the median run (as few as 15), so ``256`` distinct points are more
