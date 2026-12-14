@@ -522,15 +522,16 @@ parameter space; the two differ even with uniform priors (that Jacobian is not
 constant), and without the Jacobian the moves ended too early close
 to a prior limit. Unlike pocoMC, the move does not end before a minimum number of
 steps, set from the mean acceptance rate of the steps so far so that a particle with
-that rate has a 5% probability of never being moved. The minimum is applied up to
-three times pocoMC's maximum number of steps. :py:meth:`asteca.Sampler.run` issues a
-warning if the move of the last iteration left more than 10% of the particles at their
-starting parameter values (counted, not estimated from the mean acceptance rate:
-particles with lower than average acceptance rates are more likely to stay unmoved).
-In practice these are the particles that accepted none of their proposed steps. The
-parameters are compared, not the coordinates of the transformed space: different
-coordinates can round to the same parameters, which are then stored again as
-identical posterior samples.
+that rate has at most a 5% probability of never being moved. The hard limit is
+three times pocoMC's maximum number of steps.
+
+With ``verbose=2`` or higher, ``unmoved`` shows the fraction of particles that ended
+each move at their starting parameter values. Different transformed coordinates
+can round to the same parameters, so the comparison uses the stored parameters.
+This fraction can exceed 10% in a single move because acceptance rates vary
+across particles. :py:meth:`asteca.Sampler.run` warns about this only if the last
+move also reached the hard step limit. The :ref:`sampler_stop` uses the distinct
+samples from all iterations.
 
 A particle whose steps are all rejected stays at its starting point, which is then
 stored again as a new posterior sample. The likelihood is rough (the isochrone nodes,

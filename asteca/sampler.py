@@ -31,11 +31,9 @@ AUTO_FEW_PARAMS_FACTOR = 2.0
 # reproduce the cluster. With priors that are reasonable for the cluster the fraction
 # is usually a few percent at most
 NO_OVERLAP_WARN = 0.5
-# run() warns if the MCMC move of the last iteration left more than this fraction of
-# the particles at their starting point. Each move runs until a
-# particle with the mean acceptance rate would have stayed unmoved with probability at
-# most 5% (see smc.UNMOVED_TARGET); the measured fraction is larger when the particles
-# have very different acceptance rates, or when the move reaches its step limit
+# Warn only when the last MCMC move reaches its hard step limit and leaves more
+# than this fraction unmoved. Different acceptance rates across particles can
+# routinely produce larger fractions even when the run reaches its ESS target.
 UNMOVED_WARN = 0.1
 # Minimum width of a prior, relative to the largest absolute value of its limits. A
 # double has ~1e16 distinct values per unit of relative change, so this leaves
@@ -389,6 +387,7 @@ class Sampler:
             f"iter {particles['iter']:>3d} | beta {particles['beta']:.4f} | "
             + f"ESS {particles['ess']:>6.0f} | calls {particles['calls']:>7d} | "
             + f"accept {particles['accept']:.3f} | steps {particles['steps']:>3d}"
+            + f" | unmoved {particles['unmoved']:.1%}"
         )
 
     def run(self, n_total: int = 256, max_time: float | None = None) -> None:
@@ -431,14 +430,12 @@ class Sampler:
         that penalizes their contribution to the posterior. Narrower priors
         may make the run faster.
 
-        A warning is also issued if the MCMC move of the last iteration left more
-        than ``10%`` of the particles at their starting point (in practice, those
-        that accepted none of their proposed steps). The step size of the moves is tuned towards an
-        acceptance rate of ``0.234``, and each move normally runs until a particle
-        with the mean acceptance rate would have stayed unmoved with a probability of
-        at most ``5%``. Particles that are not moved are stored again as copies of the
-        same point, so the posterior rests on fewer distinct samples (see
-        ``ess_unique`` in :py:meth:`summary`).
+        A warning is also issued if the last MCMC move reached its hard step
+        limit and left more than ``10%`` of the particles at their starting
+        parameter values. With ``verbose=2`` or higher, the progress output shows
+        this fraction (``unmoved``) for every move. The stopping rule accounts
+        for repeated samples across all iterations (see ``ess_unique`` in
+        :py:meth:`summary`).
 
         At the end of the run, the goodness of fit of the synthetic cluster generated
         with the posterior medians (those of :py:meth:`summary`) is computed with
@@ -598,21 +595,18 @@ class Sampler:
         # Fraction of the particles left at their starting point by the MCMC move of
         # the last iteration (0 if the run ended after the initial prior draws)
         unmoved = float(self._smc.current["unmoved"])
-        if unmoved > UNMOVED_WARN:
+        steps = int(self._smc.current["steps"])
+        if steps >= self._smc.n_cap_steps and unmoved > UNMOVED_WARN:
             from .modules.warn import warn
 
-            # Mean acceptance probability of the proposals of the move (not the
-            # fraction of accepted proposals)
             accept = float(self._smc.current["accept"])
-            steps = int(self._smc.current["steps"])
             n_act = self._smc.n_active
-            limit = " (the limit)" if steps >= self._smc.n_cap_steps else ""
             warn(
-                f"The MCMC move of the last iteration left {round(unmoved * n_act)} "
-                + f"of {n_act} particles ({100 * unmoved:.1f}%) at their starting "
-                + f"point ({steps} steps{limit}, mean acceptance probability "
-                + f"{100 * accept:.1f}%). The posterior rests on fewer distinct "
-                + "samples (see 'ess_unique' in summary())"
+                f"The last MCMC move reached the limit of {steps} steps and left "
+                + f"{round(unmoved * n_act)} of {n_act} particles ({unmoved:.1%}) "
+                + f"at their starting point (mean acceptance probability {accept:.1%}). "
+                + "Check 'ess_unique' in summary() for the effective sample size "
+                + "of distinct points across all iterations"
             )
 
         # Goodness of fit of the posterior medians, see Synthetic.cmd_overlap()
