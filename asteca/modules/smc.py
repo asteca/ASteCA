@@ -92,15 +92,18 @@ kernel parameters and tempering are set from the particles; the number of steps 
 during the move is the same kind of adaptation, but it is not covered by their
 assumptions. On test problems with known posterior and evidence in 1 to 8 dimensions
 (correlated Gaussians with condition number 1000, Student-t and bimodal likelihoods,
-a truncated normal prior, peaks near the prior limits), the errors of the posterior
-means and quantiles are a few hundredths of a standard deviation at most, those of
-the standard deviations ~1% at most, and those of the log-evidence ~0.1 at most,
-inside its run-to-run scatter. The exception is several parameters close to their
-prior limits in 8 dimensions: the moves end slightly too early, which biases the
-means of those parameters by up to ~0.05 standard deviations towards the interior of
-the prior and makes their standard deviations ~2% too small (a fixed number of steps
-removes this, at several times the cost). These tests cannot rule out small biases
-on other targets, and the adaptive number of steps has no theoretical guarantee.
+a truncated normal prior, peaks near the prior limits), the mean errors over repeated
+fits are a few hundredths of a standard deviation at most for the posterior means and
+quantiles, ~1% at most for the standard deviations, and ~0.1 or less in absolute value
+for the log-evidence. Individual fits differ more (the run-to-run standard deviation
+of the log-evidence reaches ~0.4 in these tests), and much more when separated modes
+have different widths. In an 8-dimensional test with several parameters close to their
+prior limits, the means of those parameters shifted towards the interior of the prior
+by ~0.05 standard deviations and their standard deviations were ~2% too small. Longer
+fixed moves reduced these biases, at several times the cost; insufficient relaxation
+of the resampled walkers before the move ends is a plausible explanation. These tests
+cannot rule out biases on other targets, and the adaptive number of steps has no
+theoretical guarantee.
 
 References:
 
@@ -392,6 +395,7 @@ class PersistentSMC:
                 "efficiency": 1.0,
                 "ess": self.n_effective,
                 "accept": 1.0,
+                "unmoved": 0.0,
                 "beta": 0.0,
                 "logz": 0.0,
             }
@@ -564,6 +568,7 @@ class PersistentSMC:
         self.current["efficiency"] = results["efficiency"] / self.scale_ref
         self.current["steps"] = results["steps"]
         self.current["accept"] = results["accept"]
+        self.current["unmoved"] = results["unmoved"]
         self.calls += results["calls"]
         self.current["calls"] = self.calls
         self.proposal_scale = results["proposal_scale"]
@@ -576,15 +581,26 @@ class PersistentSMC:
         geo = self.geometry
         kernel = (beta, geo.t_mean, geo.t_inv, geo.t_chol, geo.t_nu)
         sigma = min(self.proposal_scale, SIGMA_MAX)
-        # Walkers that are moved
+        # Walkers that are moved, and their starting points
         state = {k: cur[k].copy() for k in _STATE_KEYS}
+        x_start = state["x"].copy()
 
         n_steps, sigma, accept, n_calls = self._move_adaptive(state, kernel, sigma)
+
+        # Fraction of the walkers left at their starting parameter values by the
+        # move, i.e. stored again as identical posterior samples (as counted by
+        # 'ess_unique'). The parameters are compared instead of the transformed
+        # coordinates, as different coordinates can round to the same parameters.
+        # The proposals add continuous random noise, so in practice these are the
+        # walkers that accepted no proposal (an accepted step whose parameters round
+        # to the starting values also counts)
+        unmoved = float(np.mean(np.all(state["x"] == x_start, axis=1)))
 
         return {
             **state,
             "efficiency": sigma,
             "accept": accept,
+            "unmoved": unmoved,
             "steps": n_steps,
             "calls": n_calls,
             "proposal_scale": sigma,

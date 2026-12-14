@@ -31,11 +31,17 @@ AUTO_FEW_PARAMS_FACTOR = 2.0
 # reproduce the cluster. With priors that are reasonable for the cluster the fraction
 # is usually a few percent at most
 NO_OVERLAP_WARN = 0.5
-# run() warns if, in the MCMC move of the last iteration, a particle with the mean
-# acceptance rate has more than this probability of not having moved. Each move runs
-# until that probability is at most 5% (see smc.UNMOVED_TARGET), so it is only exceeded
-# when the acceptance is so low that the move reaches its maximum number of steps
+# run() warns if the MCMC move of the last iteration left more than this fraction of
+# the particles at their starting point. Each move runs until a
+# particle with the mean acceptance rate would have stayed unmoved with probability at
+# most 5% (see smc.UNMOVED_TARGET); the measured fraction is larger when the particles
+# have very different acceptance rates, or when the move reaches its step limit
 UNMOVED_WARN = 0.1
+# Minimum width of a prior, relative to the largest absolute value of its limits. A
+# double has ~1e16 distinct values per unit of relative change, so this leaves
+# ~1e8 of them in the prior range; narrower ranges hold so few values that the
+# parameter is effectively fixed
+MIN_PRIOR_WIDTH = 1e-8
 
 
 class Sampler:
@@ -112,7 +118,8 @@ class Sampler:
 
     :raises ValueError: If any of the attributes is not recognized as a valid
         option (including a prior that is not one of the two forms above, a
-        distribution with no probability mass within its limits, or an inactive
+        distribution with no probability mass within its limits, a range narrower
+        than ``1e-8`` times the largest absolute value of its limits, or an inactive
         parameter), if ``synthcl`` was not calibrated, or if ``n_threads`` is
         not ``None`` or an integer between
         ``1`` and ``NUMBA_NUM_THREADS`` (only checked with numba installed).
@@ -222,6 +229,15 @@ class Sampler:
         for k, (pmin, pmax) in zip(self.names, self.bounds):
             if not (np.isfinite(pmin) and np.isfinite(pmax) and pmin < pmax):
                 raise ValueError(f"Prior of '{k}' must be finite and with min < max")
+            # A range of a few floating-point steps holds only a few distinct values:
+            # the parameter is effectively fixed, and its samples are duplicated
+            if pmax - pmin < MIN_PRIOR_WIDTH * max(abs(pmin), abs(pmax)):
+                raise ValueError(
+                    f"Prior of '{k}' is too narrow (max - min = {pmax - pmin:.3g}, "
+                    + f"less than {MIN_PRIOR_WIDTH:g} times the largest absolute "
+                    + "limit): to fix it, remove it from 'priors' and set its value "
+                    + "in the 'def_params' of the 'synthcl' object"
+                )
         # The limits of the priors must be valid values of the parameters: they are
         # checked as those of the synthetic clusters (unknown names, isochrones'
         # ranges, negative values, Rv > 0). As all the priors are bounded by these
@@ -415,13 +431,14 @@ class Sampler:
         that penalizes their contribution to the posterior. Narrower priors
         may make the run faster.
 
-        A warning is also issued if the MCMC moves of the last iteration accepted so
-        few of the proposed steps that a particle had more than a ``10%`` probability
-        of not being moved, even after the maximum number of steps. The step size of
-        the moves is tuned towards an acceptance rate of ``0.234``, and each move
-        normally runs until that probability is at most ``5%``. Particles that are not
-        moved are stored again as copies of the same point, so the posterior rests on
-        fewer distinct samples (see ``ess_unique`` in :py:meth:`summary`).
+        A warning is also issued if the MCMC move of the last iteration left more
+        than ``10%`` of the particles at their starting point (in practice, those
+        that accepted none of their proposed steps). The step size of the moves is tuned towards an
+        acceptance rate of ``0.234``, and each move normally runs until a particle
+        with the mean acceptance rate would have stayed unmoved with a probability of
+        at most ``5%``. Particles that are not moved are stored again as copies of the
+        same point, so the posterior rests on fewer distinct samples (see
+        ``ess_unique`` in :py:meth:`summary`).
 
         At the end of the run, the goodness of fit of the synthetic cluster generated
         with the posterior medians (those of :py:meth:`summary`) is computed with
@@ -578,20 +595,24 @@ class Sampler:
                 + "the prior volume can not reproduce the cluster. Narrower priors "
                 + "would make the run faster"
             )
-        # Probability that a particle with the mean acceptance rate of the last move
-        # was never moved by it
-        accept = float(self._smc.current["accept"])
-        steps = int(self._smc.current["steps"])
-        p_unmoved = (1.0 - accept) ** steps
-        if p_unmoved > UNMOVED_WARN:
+        # Fraction of the particles left at their starting point by the MCMC move of
+        # the last iteration (0 if the run ended after the initial prior draws)
+        unmoved = float(self._smc.current["unmoved"])
+        if unmoved > UNMOVED_WARN:
             from .modules.warn import warn
 
+            # Mean acceptance probability of the proposals of the move (not the
+            # fraction of accepted proposals)
+            accept = float(self._smc.current["accept"])
+            steps = int(self._smc.current["steps"])
+            n_act = self._smc.n_active
+            limit = " (the limit)" if steps >= self._smc.n_cap_steps else ""
             warn(
-                f"The MCMC moves of the last iteration accepted {100 * accept:.1f}% "
-                + f"of the proposals: after {steps} steps (the limit) a particle had a "
-                + f"~{100 * p_unmoved:.0f}% probability of not being moved. The "
-                + "posterior rests on fewer distinct samples (see 'ess_unique' in "
-                + "summary())"
+                f"The MCMC move of the last iteration left {round(unmoved * n_act)} "
+                + f"of {n_act} particles ({100 * unmoved:.1f}%) at their starting "
+                + f"point ({steps} steps{limit}, mean acceptance probability "
+                + f"{100 * accept:.1f}%). The posterior rests on fewer distinct "
+                + "samples (see 'ess_unique' in summary())"
             )
 
         # Goodness of fit of the posterior medians, see Synthetic.cmd_overlap()

@@ -495,9 +495,11 @@ independently:
   independent draws from the Student-t (``sigma`` near its maximum of 0.99), and a
   particle in a narrow posterior mode can stay at the same point for many steps
 
-Each kind of step is a valid Metropolis-Hastings step for the posterior, and the choice
-between them does not depend on the current point, so the move is valid; the fitted
-Student-t only changes how efficiently the posterior is explored.
+For a given ``mu``, ``S`` and ``sigma``, each kind of step is a valid
+Metropolis-Hastings step for the tempered posterior, and the choice between them does
+not depend on the current point, so each step leaves that distribution unchanged; the
+fitted Student-t only changes how efficiently it is explored. The move as a whole is
+adapted from the particles (see below).
 
 pocoMC uses t-preconditioned Crank-Nicolson (t-pCN) steps instead, with a scale ``s``
 that depends on the position of each particle and with the degrees of freedom fitted
@@ -510,18 +512,25 @@ is found with 8 of 8 seeds, against 4 of 8. Fixing the degrees of freedom to 3 i
 pocoMC's t-pCN steps made a few percent of the fits much slower, with particles stuck
 for many iterations.
 
-As in pocoMC, the particles are moved until their mean log-posterior stops increasing,
-adapting the step size towards an acceptance rate of 0.234 along the way. Here the
-log-posterior is the tempered one, i.e. the log-likelihood times the current inverse
-temperature plus the log-prior, the log-density in parameter space of the
-distribution sampled by the moves (pocoMC does not
-multiply the log-likelihood by the inverse temperature; both are the same once the
-particles sample the posterior, and with uniform priors). Unlike pocoMC, the move does not end before a
-minimum number of steps, set from the mean acceptance rate of the steps so far so that
-a particle with that rate has a 5% probability of never being moved. The minimum is
-applied up to three times pocoMC's maximum number of steps; if the acceptance rate of
-the last iteration is so low that this probability is still above 10% there,
-:py:meth:`asteca.Sampler.run` issues a warning.
+As in pocoMC, the particles are moved until the mean log-density of the distribution
+sampled by the moves stops increasing, adapting the step size towards an acceptance
+rate of 0.234 along the way. Here that log-density is the one in the unbounded space
+where the moves work: the log-likelihood times the current inverse temperature, plus
+the log-prior, plus the log-Jacobian of the map from the unbounded coordinates to the
+parameters, ``beta * logl + logp + logdetj``. pocoMC monitors ``logl + logp``, untempered and in
+parameter space; the two differ even with uniform priors (that Jacobian is not
+constant), and without the Jacobian the moves ended too early close
+to a prior limit. Unlike pocoMC, the move does not end before a minimum number of
+steps, set from the mean acceptance rate of the steps so far so that a particle with
+that rate has a 5% probability of never being moved. The minimum is applied up to
+three times pocoMC's maximum number of steps. :py:meth:`asteca.Sampler.run` issues a
+warning if the move of the last iteration left more than 10% of the particles at their
+starting parameter values (counted, not estimated from the mean acceptance rate:
+particles with lower than average acceptance rates are more likely to stay unmoved).
+In practice these are the particles that accepted none of their proposed steps. The
+parameters are compared, not the coordinates of the transformed space: different
+coordinates can round to the same parameters, which are then stored again as
+identical posterior samples.
 
 A particle whose steps are all rejected stays at its starting point, which is then
 stored again as a new posterior sample. The likelihood is rough (the isochrone nodes,
@@ -535,10 +544,22 @@ minimum number of steps leaves about twice as many distinct points.
 Like the plateau rule and the adaptation of the step size, the minimum number of steps
 is set from averages over all the moved particles (each of them contributes
 ``1/n_active`` of the average), and the same number of steps is applied to all of
-them. This is the usual adaptive SMC approach, which converges as the number of
-particles grows. We also tested a move that tunes the step size and the number of
+them. Beskos et al. (2016, Ann. Appl. Probab., 26, 1111) prove the consistency of
+adaptive SMC whose kernel parameters and tempering are set from the particles, but a
+number of steps decided during the move itself is not covered by their assumptions,
+and has no theoretical guarantee. On test problems with known posteriors and evidences
+in 1 to 8 dimensions, the mean errors over repeated fits are a few hundredths of a
+standard deviation at most for the posterior means and quantiles, ~1% at most for the
+standard deviations, and ~0.1 or less in absolute value for the log-evidence.
+Individual fits differ more (the run-to-run standard deviation of the log-evidence
+reaches ~0.4 in these tests), and much more when separated modes have different
+widths. In an 8-dimensional test with several parameters close to their prior limits,
+the means of those parameters shifted towards the interior of the prior by ~0.05
+standard deviations and their standard deviations were ~2% too small. Longer fixed
+moves reduced these biases, at several times the cost; insufficient relaxation of the
+resampled particles before the move ends is a plausible explanation. We also tested a move that tunes the step size and the number of
 steps on a separate, discarded set of particles (exactly invariant in each iteration):
-it gave the same results at about 1.5 times the run time.
+on UCC clusters it gave the same results at about 1.5 times the run time.
 
 
 .. _sampler_stop:
