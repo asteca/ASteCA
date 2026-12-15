@@ -288,7 +288,7 @@ class Synthetic:
 
         # Number of points per isochrone (for isochrones with EEPs this is the number
         # of EEPs)
-        N_met, N_age, _, N_pts = raw_tracks.shape
+        N_met, N_age, _, _ = raw_tracks.shape
         self._print(f"Isochrones     : {self.isochs_model}", 1)
         self._print(f"N_files        : {N_isoch_files}", 1)
         self._print(f"N_mets         : {N_met}", 1)
