@@ -615,7 +615,7 @@ def dr_fractions(rand_unif: np.ndarray, DR_distribution: str) -> np.ndarray:
     raise ValueError(f"Differential reddening model '{DR_distribution}' not recognized")
 
 
-def error_distribution(
+def error_distribution(  # noqa: DOC502, RUF100
     mag: np.ndarray,
     e_mag: np.ndarray,
     e_color: np.ndarray,
