@@ -514,8 +514,8 @@ def lost_fraction(
     each of its adjacent intervals. Only the points within ``k_max * DR`` of the
     maximum magnitude (``k_max >= k``) can be lost, so the others are skipped. The
     estimate is conservative: the binary systems (brighter) are ignored, and for the
-    GAIADR3 law ``k`` decreases with the absorption. Also compiled for
-    :py:func:`compiled.synth_one_nb` (same operations).
+    GAIADR3 law ``k`` decreases with the absorption. The compiled version is
+    :py:func:`compiled._lost_fraction_nb`.
 
     :param mag_av: Magnitudes of the isochrone at the absorption ``Av``
     :type mag_av: np.ndarray
@@ -1363,9 +1363,8 @@ if _HAS_NUMBA:
         floating point operations in the same order, so the results are identical
         to the NumPy version, but it avoids most temporary arrays and Python calls:
 
-        1. Bracketing points: for each point 'k' of the full mass grid, the next
-           kept point at or after 'k' and the last kept point before 'k' are
-           tabulated once.
+        1. Bracketing points: only tabulate the next and previous kept points
+           if there are gaps in the selected part of the mass grid.
         2. For each candidate, the grid index ``np.searchsorted(imf_F, F)`` is
            found by a short walk from the bucket lookup table 'imf_lut' (see
            :py:func:`precompute.imf_cdf_tables`), and its mass as in
@@ -1389,19 +1388,21 @@ if _HAS_NUMBA:
         # 1. Next kept point at or after k (nxt), and last kept point before k
         # (prv). If there is no kept point before k, prv=idx_cut[-1], as indexing
         # the cut isochrone with -1 does in the NumPy version.
-        N_grid = msk_cut.size
-        nxt = np.empty(N_grid + 1, dtype=np.intp)
-        prv = np.empty(N_grid + 1, dtype=np.intp)
-        last = idx_cut[N_cut - 1]
-        for k in range(N_grid + 1):
-            prv[k] = last
-            if k < N_grid and msk_cut[k]:
-                last = k
-        nxt_k = N_grid
-        for k in range(N_grid, -1, -1):
-            if k < N_grid and msk_cut[k]:
-                nxt_k = k
-            nxt[k] = nxt_k
+        nxt = prv = None
+        if i_hi - i_lo + 1 != N_cut:
+            N_grid = msk_cut.size
+            nxt = np.empty(N_grid + 1, dtype=np.intp)
+            prv = np.empty(N_grid + 1, dtype=np.intp)
+            last = i_hi
+            for k in range(N_grid + 1):
+                prv[k] = last
+                if k < N_grid and msk_cut[k]:
+                    last = k
+            nxt_k = N_grid
+            for k in range(N_grid, -1, -1):
+                if k < N_grid and msk_cut[k]:
+                    nxt_k = k
+                nxt[k] = nxt_k
 
         # 2. Grid index and mass of each candidate
         hi = np.empty(N, dtype=np.intp)
@@ -1423,8 +1424,12 @@ if _HAS_NUMBA:
                     mass_ini[s] - mass_ini[s - 1]
                 ) / (imf_F[s] - imf_F[s - 1])
             m = min(max(m, v_min), v_max)
-            hi[j] = nxt[s]
-            lo[j] = prv[s]
+            if nxt is None or prv is None:
+                hi[j] = max(s, i_lo)
+                lo[j] = s - 1 if s > i_lo else i_hi
+            else:
+                hi[j] = nxt[s]
+                lo[j] = prv[s]
             x_lo = mass_ini[lo[j]]
             w_j = m - x_lo
             w_j /= mass_ini[hi[j]] - x_lo
@@ -1757,14 +1762,15 @@ if _HAS_NUMBA:
         flux_inv_step: float,
         isochrone: np.ndarray,
         isoch_mass: np.ndarray,
+        mass_lut: np.ndarray | None = None,
     ) -> None:
         """Compiled (numba) version of :py:func:`assign_binaries` (with binaries),
         modifying 'isoch_mass' in place. A single loop over the stars computes the
         binary probability and compares it with the uniform random value. A single
         star gets a 'nan' secondary mass. For a binary system the mass ratio is
         obtained (see :py:func:`precompute.binary_tables`), the secondary is
-        interpolated in the full isochrone (binary search in its masses) and its
-        flux is added to the magnitude and to both filters of each color; the
+        interpolated in the full isochrone and its flux is added to the magnitude
+        and to both filters of each color. The
         secondary mass replaces the first filter (read before) in row
         ``m_ini_idx + 1``.
         """
@@ -1795,7 +1801,17 @@ if _HAS_NUMBA:
             # Photometry of the system. A secondary below the minimum mass of the
             # isochrone adds no flux
             if m2 >= m_min:
-                s = np.searchsorted(mass_iso, m2)
+                if mass_lut is None or mass_lut[0] < 0:
+                    s = np.searchsorted(mass_iso, m2)
+                else:
+                    # Start at the bucket edge, then recover the exact left
+                    # insertion index, including ties and rounded bucket edges.
+                    b = int(m2 / (1.0 + m2) * (mass_lut.size - 1))
+                    s = np.intp(mass_lut[b])
+                    while s < N_iso and mass_iso[s] < m2:
+                        s += 1
+                    while s > 0 and mass_iso[s - 1] >= m2:
+                        s -= 1
                 s = min(max(s, 1), N_iso - 1)
                 lo = s - 1
                 x_lo = mass_iso[lo]

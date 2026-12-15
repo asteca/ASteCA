@@ -4,8 +4,9 @@ Once a :py:class:`asteca.Synthetic` object is created, every random value used b
 :py:func:`generate.synth_one` is drawn in advance, so a model is a deterministic
 function of its parameters. :py:func:`synth_one_nb` generates a synthetic cluster in a
 single compiled call, chaining the numba kernels of :py:mod:`generate` in the same
-order and with the same operations as :py:func:`generate.synth_one` (the Python
-implementation, used without numba), so that the results are identical. The batch
+order as :py:func:`generate.synth_one` (the Python implementation, used without
+numba). The initial pool size can differ, but the candidates and their random
+values are taken in the same order, so the results are identical. The batch
 functions loop over many parameter sets in a single call, which removes the Python
 overhead of each call (which dominates for clusters with few stars), and the batch of
 log-likelihoods can be evaluated in parallel threads.
@@ -46,6 +47,7 @@ def kernel_data(ctx: "SynthEngine") -> dict:
             ctx.imf_lut,
             ctx.rand_floats["imf_u"],
             np.ascontiguousarray(ctx.rand_floats["imf_offsets"], dtype=np.int64),
+            ctx.mass_lut,
         ),
         "dr_frac": {
             k: np.ascontiguousarray(v) for k, v in ctx.rand_floats["dr_frac"].items()
@@ -73,10 +75,11 @@ def synth_args(ctx: "SynthEngine", dr_model: str) -> tuple[tuple, tuple]:
     """Data of the synthetic clusters passed to the compiled functions
     :py:func:`synth_one_nb`, :py:func:`synth_batch_nb`, :py:func:`log_lkl_batch_nb`
     and :py:func:`log_lkl_batch_parallel_nb`: the ``model`` tuple, and the ``imf`` tuple
-    with the data used to draw the masses of the candidate stars: the IMF CDF of each
-    grid node and their lookup tables (see :py:func:`precompute.imf_cdf_tables`), and
+    with the data used to draw and interpolate stellar masses: the IMF CDF of each
+    grid node and its lookup table (see :py:func:`precompute.imf_cdf_tables`),
     the uniform values and the offset of the window of each IMF node (see
-    :py:func:`precompute.draw_rand_floats`)
+    :py:func:`precompute.draw_rand_floats`), and the secondary-mass lookup tables
+    (see :py:func:`precompute.secondary_mass_lut`)
 
     :param ctx: Data that defines the synthetic clusters
     :type ctx: SynthEngine
@@ -88,7 +91,7 @@ def synth_args(ctx: "SynthEngine", dr_model: str) -> tuple[tuple, tuple]:
         e_m_lo, e_inv_step, flux_tab, flux_inv_step, max_mag, err, N_synth)`` (the
         data of the binary systems is described in
         :py:func:`precompute.binary_tables`) and
-        ``imf = (imf_cdf, imf_lut, imf_u, imf_offsets)``
+        ``imf = (imf_cdf, imf_lut, imf_u, imf_offsets, mass_lut)``
     :rtype: tuple[tuple, tuple]
     """
     bd = ctx.kernel_data
@@ -119,7 +122,6 @@ if _HAS_NUMBA:
 
     from .generate import (
         GAIADR3_K_MAX,
-        POOL_ESTIMATE_MIN_STARS,
         Q_LOST_DEFAULT,
         _apply_extinction_ccmo_nb,
         _apply_extinction_gaiadr3_nb,
@@ -129,14 +131,35 @@ if _HAS_NUMBA:
         _isochrone_at_met_age_nb,
         _scatter_add_nb,
         initial_pool_size,
-        lost_fraction,
         next_pool_size,
     )
     from .likelihood import _cic_sum_nb
 
     _initial_pool_size_nb = njit(cache=True)(initial_pool_size)
     _next_pool_size_nb = njit(cache=True)(next_pool_size)
-    _lost_fraction_nb = njit(cache=True)(lost_fraction)
+
+    # The compiled estimate pays off for smaller clusters than the NumPy version.
+    POOL_ESTIMATE_MIN_STARS_NB = 100
+
+    @njit(cache=True)
+    def _lost_fraction_nb(
+        mag_av, mag_0, av, dr, k_av0, k_max, imf_F, i_lo, i_hi, max_mag, f_q
+    ):
+        """Same estimate as :py:func:`generate.lost_fraction` in one pass,
+        without allocating arrays for the points near the magnitude limit."""
+        dF = imf_F[i_hi] - imf_F[i_lo]
+        if i_hi <= i_lo or dF <= 0.0:
+            return 0.0
+        total = 0.0
+        for j in range(i_lo, i_hi + 1):
+            mag = mag_av[j]
+            if mag > max_mag - k_max * dr:
+                k = (mag - mag_0[j]) / av if av > 0.0 else k_av0
+                shift = max(k, 1e-6) * dr
+                idx = np.searchsorted(f_q, (max_mag - mag) / shift, side="right")
+                w = imf_F[min(j + 1, i_hi)] - imf_F[max(j - 1, i_lo)]
+                total += (1.0 - idx / f_q.size) * w
+        return total * 0.5 / dF
 
     @njit(cache=True)
     def synth_one_nb(p, model, imf):
@@ -267,13 +290,13 @@ if _HAS_NUMBA:
         # maximum magnitude after their extinction (see generate.synth_one())
         # Uniform values of the candidates of the IMF node (see
         # generate.imf_uniforms()), and the IMF CDF of the grid node (m0, a0)
-        imf_cdf, imf_lut, imf_u_all, imf_offsets = imf
+        imf_cdf, imf_lut, imf_u_all, imf_offsets, mass_lut = imf
         off = imf_offsets[node]
         imf_u = imf_u_all[off : off + imf_u_all.size // 2]
         dr_kind = 1 if dr > 0.0 else 0
         # Sized with the expected fraction of lost stars (generate.lost_fraction())
         q_lost = 0.0
-        if dr > 0.0 and N_synth < POOL_ESTIMATE_MIN_STARS:
+        if dr > 0.0 and N_synth < POOL_ESTIMATE_MIN_STARS_NB:
             q_lost = Q_LOST_DEFAULT
         elif dr > 0.0:
             k_av0 = k_max = GAIADR3_K_MAX
@@ -330,6 +353,7 @@ if _HAS_NUMBA:
                     flux_inv_step,
                     isochrone,
                     isoch_mass,
+                    mass_lut[m0, a0],
                 )
             isoch_all = isoch_mass[:N_rows]
 

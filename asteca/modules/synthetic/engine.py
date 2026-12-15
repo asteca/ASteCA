@@ -20,6 +20,7 @@ import numpy as np
 from .. import HAS_NUMBA
 from . import compiled
 from . import generate as gen
+from . import precompute as pre
 
 if TYPE_CHECKING:
     from .likelihood import Tremmel
@@ -76,6 +77,10 @@ class SynthEngine:
     :vartype imf_cdf: np.ndarray
     :ivar imf_lut: Bucket lookup tables of ``imf_cdf``
     :vartype imf_lut: np.ndarray
+    :ivar mass_lut: Secondary-mass lookup tables, see
+        :py:func:`precompute.secondary_mass_lut` (built if not given and numba is
+        installed, then shared by the copies made by calibrations)
+    :vartype mass_lut: np.ndarray | None
     :ivar q_dist: Tables of the mass-ratio distribution of the binary systems, see
         :py:func:`precompute.mass_ratio_dist`
     :vartype q_dist: tuple
@@ -105,6 +110,16 @@ class SynthEngine:
     max_mag: float = np.inf
     err_dist: np.ndarray = field(default_factory=lambda: np.empty((0, 0)))
     N_synth: int = 0
+    mass_lut: np.ndarray | None = None
+
+    def __post_init__(self) -> None:
+        # Required by the compiled generator
+        if HAS_NUMBA and self.mass_lut is None:
+            object.__setattr__(
+                self,
+                "mass_lut",
+                pre.secondary_mass_lut(self.theor_tracks[:, :, self.m_ini_idx]),
+            )
 
     def validate_params(self, params: dict | None) -> np.ndarray:
         """Validated values of all the parameters of one or more models, in the

@@ -466,21 +466,23 @@ class PersistentSMC:
         beta_prev = float(self.particles.get("beta", index=-1))
         beta_max = 1.0
         beta_min = beta_prev
+        # The mixture denominator is independent of the trial beta.
+        logl, log_mix = self.particles.log_mixture()
 
         def weights_and_ess(beta):
-            logw, _ = self.particles.compute_logw_and_logz(beta)
+            logw, logz = _logw_and_logz(logl, log_mix, beta)
             weights = np.exp(logw - np.max(logw))
-            return weights, effective_sample_size(weights)
+            return weights, effective_sample_size(weights), logz
 
-        _, ess_prev = weights_and_ess(beta_prev)
-        _, ess_max = weights_and_ess(beta_max)
+        weights, ess_prev, logz = weights_and_ess(beta_prev)
+        weights_max, ess_max, logz_max = weights_and_ess(beta_max)
 
         if ess_prev <= self.n_effective:
             beta, ess_est = beta_prev, ess_prev
             logz = self.particles.get("logz", index=-1)
         elif ess_max >= self.n_effective:
             beta, ess_est = beta_max, ess_max
-            _, logz = self.particles.compute_logw_and_logz(beta)
+            weights, logz = weights_max, logz_max
         else:
             # Capped: past ~60 iterations the midpoint no longer changes
             converged = False
@@ -488,7 +490,7 @@ class PersistentSMC:
             beta, ess_est = beta_min, ess_prev
             for _ in range(BISECT_MAX_ITER):
                 beta = (beta_max + beta_min) * 0.5
-                _, ess_est = weights_and_ess(beta)
+                weights, ess_est, logz = weights_and_ess(beta)
                 if (
                     np.abs(ess_est - self.n_effective) < 0.01 * self.n_effective
                     or beta == 1.0
@@ -504,10 +506,7 @@ class PersistentSMC:
                 # a zero likelihood (logl = -inf) lose their weight at any beta > 0
                 self._check_n_finite()
                 self.n_ess_jumps += 1
-            _, logz = self.particles.compute_logw_and_logz(beta)
 
-        logw, _ = self.particles.compute_logw_and_logz(beta)
-        weights = np.exp(logw - np.max(logw))
         weights /= np.sum(weights)
 
         if self.dynamic:
@@ -840,7 +839,12 @@ class Particles:
         self, beta_final: float = 1.0
     ) -> tuple[np.ndarray, float]:
         """Normalized log importance weights of all the particles at the inverse
-        temperature ``beta_final``, and the log-evidence estimate.
+        temperature ``beta_final``, and the log-evidence estimate."""
+        logl, log_mix = self.log_mixture()
+        return _logw_and_logz(logl, log_mix, beta_final)
+
+    def log_mixture(self) -> tuple[np.ndarray, np.ndarray]:
+        """Log-likelihoods and the log of the mixture-to-prior density ratio.
 
         The particles of iteration ``i`` are treated as samples of the mixture of all
         the tempered posteriors ``L^beta_i * prior / Z_i`` (persistent sampling).
@@ -850,18 +854,24 @@ class Particles:
         logl = self.get("logl")
         beta = self.get("beta")
 
-        A = _tempered_logl(logl, beta_final)
         # _tempered_logl(logl[None], beta[:, None, None]), with the beta == 0
         # iterations zeroed by rows (faster than a masked pass over the whole array)
         with np.errstate(invalid="ignore"):
             b = logl[None, :, :] * beta[:, None, None]
         b[beta == 0] = 0.0
         b -= logz[:, None, None]
-        B = np.logaddexp.reduce(b, axis=0) - np.log(len(beta))
-        logw = np.concatenate(A - B)
-        logz_new = np.logaddexp.reduce(logw) - np.log(len(logw))
-        logw -= np.logaddexp.reduce(logw)
-        return logw, float(logz_new)
+        log_mix = np.logaddexp.reduce(b, axis=0) - np.log(len(beta))
+        return logl, log_mix
+
+
+def _logw_and_logz(
+    logl: np.ndarray, log_mix: np.ndarray, beta_final: float
+) -> tuple[np.ndarray, float]:
+    """Normalized log weights and log evidence for a fixed particle mixture."""
+    logw = np.concatenate(_tempered_logl(logl, beta_final) - log_mix)
+    log_norm = np.logaddexp.reduce(logw)
+    logw -= log_norm
+    return logw, float(log_norm - np.log(len(logw)))
 
 
 class Reparameterize:

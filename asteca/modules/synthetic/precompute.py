@@ -12,6 +12,8 @@ IMF_N_EXTRA = 1000
 # Number of buckets of the lookup table of the IMF CDF of each grid node (see
 # imf_cdf_tables())
 IMF_LUT_BUCKETS = 4096
+# Buckets in m / (1 + m) for secondary masses in solar units
+MASS_LUT_BUCKETS = 2048
 
 # Mass-ratio distributions f(q) ~ q^gamma of Duchene & Kraus (2013), for the primary
 # mass ranges m1 <= 0.1, (0.1, 0.6], (0.6, 1.4], (1.4, 6.5], (6.5, 16], > 16 Msun.
@@ -410,6 +412,32 @@ def imf_cdf_tables(
             imf_cdf[i, j] = F
             imf_lut[i, j] = np.searchsorted(F, edges)
     return x, y, imf_cdf, imf_lut
+
+
+def secondary_mass_lut(masses: np.ndarray) -> np.ndarray:
+    """Starting indexes for the exact secondary-mass search in each isochrone.
+
+    Uniform buckets in ``m / (1 + m)`` cover all positive masses with finer
+    resolution at low masses. A row of -1 keeps the original binary search
+    when interpolation on an EEP grid gives non-monotonic masses.
+
+    :param masses: Initial masses in solar units, shape ``(Nz, Na, N_pts)``
+    :type masses: np.ndarray
+
+    :return: Indexes at the lower edge of each bucket and at infinity
+    :rtype: np.ndarray
+    """
+    dtype = np.int16 if masses.shape[-1] <= np.iinfo(np.int16).max else np.int32
+    bins = np.arange(MASS_LUT_BUCKETS)
+    edges = np.append(bins / (MASS_LUT_BUCKETS - bins), np.inf)
+    lut = np.empty((*masses.shape[:2], edges.size), dtype=dtype)
+    for i, j in np.ndindex(masses.shape[:2]):
+        row = masses[i, j]
+        if np.all(row[1:] >= row[:-1]):
+            lut[i, j] = np.searchsorted(row, edges)
+        else:
+            lut[i, j] = -1
+    return lut
 
 
 def draw_rand_floats(seed: int, N_cand: int, N_nodes: int) -> dict:
