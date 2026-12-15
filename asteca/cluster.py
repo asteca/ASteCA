@@ -283,7 +283,7 @@ class Cluster:
             "e_pmde": "e_pmDE",
             # Radial velocities (named to avoid confusion with the extinction 'Rv')
             "Rad_v": "RV",
-            "eRad_v": "e_RV",
+            "e_Rad_v": "e_RV",
             "probs": "probs",
         }
         for attr, col in col_map.items():
@@ -1013,7 +1013,7 @@ class Cluster:
             "pmde",
             "e_pmde",
             "Rad_v",
-            "eRad_v",
+            "e_Rad_v",
             "probs",
         ]:
             # The radial velocities are only defined if the data was loaded from the
