@@ -231,7 +231,11 @@ class Cluster:
         return int(msk.sum())
 
     def _load_UCC_data(self) -> tuple[list, float | None]:
-        """Load cluster data from UCC members file"""
+        """Load cluster data from UCC members file
+
+        The .parquet file is expected to be loaded externally to avoid loading every
+        time a new :py:class:`Cluster <asteca.Cluster>` object is created.
+        """
         if self.UCC_members_file is None:
             raise ValueError(
                 "If a cluster name is provided, the 'UCC_members_file' must also be provided"
