@@ -107,7 +107,7 @@ def per_star_properties(
     m_ini_idx: int,
     synthcls: list[np.ndarray],
     turn_off_points: dict,
-    isochs_young: np.ndarray | None,
+    isochs_young: tuple[np.ndarray, np.ndarray, int] | None,
     models: list[dict[str, float]],
     ext_law: str,
     ext_coefs: np.ndarray,
@@ -130,9 +130,9 @@ def per_star_properties(
     :param turn_off_points: Turn-off points of the synthetic clusters, see
         :py:func:`turn_off_points` and :py:func:`turn_off_points_from_user`
     :type turn_off_points: dict
-    :param isochs_young: Isochrones with ``log(age)<=7`` (see
-        :py:func:`young_isochrones`), or ``None``
-    :type isochs_young: np.ndarray | None
+    :param isochs_young: Metallicities, isochrones with ``log(age)<=7``, and index of
+        their initial mass (see :py:func:`bss_masses`), or ``None``
+    :type isochs_young: tuple[np.ndarray, np.ndarray, int] | None
     :param models: Parameters of each synthetic cluster in ``synthcls``
     :type models: list[dict[str, float]]
     :param ext_law: Extinction law
@@ -182,10 +182,13 @@ def per_star_properties(
             models,
             ext_law,
             ext_coefs,
-            isochs_young,
+            *isochs_young,
         )
     else:
-        warn("No young isochrones were provided, BSSs masses can not be estimated")
+        warn(
+            "The isochrones loaded contain none with log(age)<=7, BSSs masses can not "
+            + "be estimated. Use 'isochs_young_path' to provide them"
+        )
 
     data = {
         "mass_single": m1_med,
@@ -414,49 +417,26 @@ def bss_regions(
     return in_bss
 
 
-def young_isochrones(met_age_dict: dict, theor_tracks: np.ndarray) -> np.ndarray:
-    """Extract the isochrones with ``log(age)<=7``, used to estimate the masses of
-    the BSSs (see :py:func:`bss_masses`)
-
-    :param met_age_dict: Dictionary of metallicity and log(age) values
-    :type met_age_dict: dict
-    :param theor_tracks: Array of isochrones, as returned by
-        :py:func:`asteca.modules.isochrone_loader.load`
-    :type theor_tracks: np.ndarray
-
-    :return: Array of shape ``(Na, Nm, 3, Ni)``: number of ages, number of
-        metallicities, (magnitude, color, initial mass), number of interpolated
-        points
-    :rtype: np.ndarray
-    """
-    isoch_youngs_arrs = []
-    for al, agev in enumerate(met_age_dict["loga"]):
-        if agev <= 7:
-            mag_col = theor_tracks[:, al, :, :][:, :2, :]
-            mini = theor_tracks[:, al, :, :][:, -1, :]
-            isoch_youngs_arrs.append(
-                np.concatenate((mag_col, mini[:, None, :]), axis=1)
-            )
-    return np.array(isoch_youngs_arrs)
-
-
 def bss_masses(
     cluster_mag: np.ndarray,
     cluster_color: np.ndarray,
     models: list[dict[str, float]],
     ext_law: str,
     ext_coefs: np.ndarray,
+    mets_young: np.ndarray,
     isochs_young: np.ndarray,
+    mass_idx: int,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Identify the masses of blue straggler stars (BSS) by finding the closest
     point on every young isochrone/model realization.
 
     Each realization is a young isochrone moved to the ``dm, Av, Rv`` of a model. The
-    models are assigned one isochrone each, cycling through the isochrones (or the
-    models are cycled, if there are fewer models than isochrones). This gives the same
-    masses as combining all the models with all the isochrones, at a fraction of the
-    cost: the scatter depends on the number of models.
+    models are assigned one isochrone each: the one with the metallicity closest to
+    that of the model, cycling through the ages (or the models are cycled, if there
+    are fewer models than ages). This gives the same masses as combining all the
+    models with all the ages, at a fraction of the cost: the scatter depends on the
+    number of models.
 
     :param cluster_mag: Photometric magnitudes of the stars in the cluster.
     :type cluster_mag: np.ndarray
@@ -468,9 +448,15 @@ def bss_masses(
     :type ext_law: str
     :param ext_coefs: List of extinction coefficients.
     :type ext_coefs: np.ndarray
-    :param isochs_young: Isochrones with ``log(age)<=7``, shape ``(Na, Nm, 3, Ni)``
-        (see :py:func:`young_isochrones`)
+    :param mets_young: Metallicities of the young isochrones, in the same units as
+        the ``met`` values in ``models``
+    :type mets_young: np.ndarray
+    :param isochs_young: Isochrones with ``log(age)<=7``, shape ``(Nm, Na, Nd, Ni)``:
+        number of metallicities, number of ages, data dimensions (magnitude and first
+        color in the first two), number of points
     :type isochs_young: np.ndarray
+    :param mass_idx: Index of the initial mass in the data dimensions
+    :type mass_idx: int
 
     :return: Median and STDDEVS of BSS mass estimated for each observed star.
     :rtype: tuple[np.ndarray, np.ndarray]
@@ -482,8 +468,10 @@ def bss_masses(
     # Set DR=0 to avoid disrupting the isochrone.
     dr = 0.0
 
-    # One isochrone per (age, metallicity)
-    isochs = isochs_young.reshape(-1, *isochs_young.shape[2:])
+    # Index of the metallicity closest to that of each model
+    mets = np.array([model["met"] for model in models])
+    met_idx = np.abs(mets_young - mets[:, None]).argmin(axis=1)
+    N_models, N_ages = len(models), isochs_young.shape[1]
 
     n_stars = cluster_mag.size
     valid = np.isfinite(cluster_mag) & np.isfinite(cluster_color)
@@ -493,12 +481,13 @@ def bss_masses(
     # One column per isochrone/model realization, valid stars only.
     masses = []
 
-    for i in range(max(len(models), len(isochs))):
-        model = models[i % len(models)]
+    for i in range(max(N_models, N_ages)):
+        model = models[i % N_models]
+        isoch = isochs_young[met_idx[i % N_models], i % N_ages]
         # Move theoretical isochrone.
         isoch_moved = gen.apply_distance(
-            # copy to avoid overwriting in apply_distance()
-            isochs[i % len(isochs)].copy(),
+            # The list of indexes makes a copy, not overwritten in apply_distance()
+            isoch[[0, 1, mass_idx]],
             model["dm"],
         )
         # Only the magnitude and first color are present in the
