@@ -304,7 +304,7 @@ above ``0`` as no model is a perfect description of a real cluster.
 
     It generates the synthetic cluster with ``best_fit_params`` and compares it with
     the observed cluster used to calibrate the :obj:`synthcl` object (see
-    :ref:`ref_calibrating`).
+    :ref:`synthetic_observed`).
 
 
 

@@ -46,7 +46,7 @@ class Synthetic:
     given a :py:class:`Cluster <asteca.Cluster>` object and a set of input fundamental
     parameters (metallicity, age, distance, extinction, etc.).
 
-    See the :ref:`isochrones_module` section for details on the isochrones, and the
+    See the :ref:`ref_creating` section for details on the isochrones, and the
     :ref:`synthetic_module` section for details on the synthetic clusters.
 
     :param isochs_model: Isochrone service that generated the files, one of:
@@ -1158,7 +1158,7 @@ class Synthetic:
         parameters outside of their valid ranges), and if ``color_idx`` is not ``0``,
         or ``1`` with a second color defined.
 
-        See :ref:`ref_get_isochrone` for more details.
+        See :ref:`ref_generating` for more details.
 
         :param fit_params: Dictionary with the values for the fundamental parameters.
             Parameters not included take the default values defined in the
