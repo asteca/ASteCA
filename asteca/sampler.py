@@ -693,8 +693,9 @@ class Sampler:
         The statistics are computed from the importance weighted samples returned by
         :py:meth:`posterior` (no resampling, so the result does not depend on the
         random state). The percentiles use the inverse of the weighted empirical
-        CDF. The dictionaries of statistics can be passed directly to other methods,
-        e.g.: ``synthcl.cluster_properties(summ["median"], summ["std"])``
+        CDF. To obtain the masses, binary fraction and blue stragglers of the fitted
+        cluster use ``synthcl.derive_properties(sampler)``, see
+        :py:meth:`asteca.Synthetic.derive_properties`.
 
         Statistics (one value per fitted parameter):
 
@@ -794,3 +795,24 @@ class Sampler:
         summ["D_std"] = self._D_std
         summ["best_params"] = dict(self._best_params)
         return summ
+
+    def _posterior_models(
+        self, rng: np.random.Generator, N_models: int
+    ) -> list[dict[str, float]]:
+        """Sets of parameters drawn from the posterior samples, used by
+        :py:meth:`asteca.Synthetic.derive_properties`. The parameters that were not
+        fitted keep the values used in the fit.
+
+        :param rng: Random number generator
+        :type rng: np.random.Generator
+        :param N_models: Number of sets
+        :type N_models: int
+
+        :return: Values of all the parameters of each set, in random order
+        :rtype: list[dict[str, float]]
+        """
+        samples, _ = self.posterior(resample=True)
+        N = len(samples)
+        P = np.tile(self._P_default, (N_models, 1))
+        P[:, self._P_cols] = samples[rng.choice(N, N_models, replace=N < N_models)]
+        return [dict(zip(FULL_PARAMS, p)) for p in P.tolist()]

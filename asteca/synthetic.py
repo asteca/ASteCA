@@ -1,12 +1,15 @@
 import dataclasses
 from collections.abc import Sequence
-from typing import Literal, overload
+from typing import TYPE_CHECKING, Literal, overload
 
 import numpy as np
 
 from .cluster import Cluster
 from .modules.synthetic.engine import ObservedData, SynthEngine
 from .modules.warn import warn
+
+if TYPE_CHECKING:
+    from .sampler import Sampler
 
 # Default values of the fundamental parameters, used for those not in 'def_params'
 DEFAULT_PARAMS = {
@@ -392,10 +395,10 @@ class Synthetic:
         # Observed cluster data, set by calibrate()
         self._obs: ObservedData | None = None
         # Turn-off points used to define the BSS region, stored by the last call to
-        # cluster_properties()
+        # derive_properties()
         self.turn_off_points: dict | None = None
         # Young isochrones used to estimate the BSS masses, and the path they were
-        # loaded from, stored by cluster_properties() (see _young_isochs())
+        # loaded from, stored by derive_properties() (see _young_isochs())
         self._young_cache: tuple[str, np.ndarray] | None = None
 
         # Validate the default values with the same checks as the parameters of the
@@ -453,7 +456,7 @@ class Synthetic:
 
         Calibration and CMD overlap use only stars with a finite magnitude and
         finite values in every defined color. The original rows are retained for
-        :py:meth:`cluster_properties`.
+        :py:meth:`derive_properties`.
 
         The random values used to generate the synthetic clusters are drawn for the
         number of stars of the observed cluster, from the object's seed, so the
@@ -750,7 +753,7 @@ class Synthetic:
         #     return D, D_std
 
         # # Turn-off point of the isochrone up to the maximum mass of the synthetic
-        # # cluster, as in cluster_properties()
+        # # cluster, as in derive_properties()
         # max_mass = synth_clust[self._engine.m_ini_idx].max()
         # if (isochrone[self._engine.m_ini_idx] < max_mass).sum() < 2:
         #     return D, D_std
@@ -770,10 +773,10 @@ class Synthetic:
 
         return D, D_std
 
-    def cluster_properties(  # noqa: DOC503, RUF100
+    def derive_properties(  # noqa: DOC503, RUF100
         self,
-        model: dict[str, float],
-        model_std: dict[str, float],
+        model: "Sampler | dict[str, float]",
+        model_std: dict[str, float] | None = None,
         N_models: int = 200,
         color_idx: int = 0,
         isochs_young_path: str | None = None,
@@ -784,18 +787,30 @@ class Synthetic:
         disruption: dict[str, float] | None = None,
         return_arrays: bool = False,
     ) -> dict:
-        r"""Estimate the per-star and the cluster properties of the observed cluster,
+        r"""Derive the per-star and the cluster properties of the observed cluster,
         from synthetic clusters sampled around a given solution.
 
-        ``N_models`` sets of parameters are sampled from a normal distribution with
-        mean and STDDEV given by ``model`` and ``model_std``, truncated to the valid
-        range of each parameter: the isochrones' ranges for ``met, loga``, ``>=0`` for
-        ``bf_min, bf_amp, Av, DR, dm``, and ``>0`` for ``Rv``. A synthetic cluster is
-        generated for each set, and all the properties below are estimated from the
-        same synthetic clusters. The random values of this method are drawn from a
-        generator created from the ``seed`` attribute at each call: calls with the
-        same arguments return the same values, and setting a new ``seed`` takes effect
-        in the next call.
+        The solution can be given in two ways, which set how the ``N_models`` sets of
+        parameters are sampled:
+
+        - ``derive_properties(sampler)``: the results of a fit, given as the
+          :py:class:`asteca.Sampler` object after its
+          :py:meth:`run() <asteca.Sampler.run>` method was called. The sets are drawn
+          from its posterior samples, which keeps the correlations between the
+          parameters. Those that were not fitted keep the values used in the fit
+        - ``derive_properties(model, model_std)``: values from another source (e.g.:
+          the literature), given as two dictionaries. Each parameter is sampled
+          independently from a normal distribution with mean and STDDEV given by
+          ``model`` and ``model_std``, truncated to its valid range: the isochrones'
+          ranges for ``met, loga``, ``>=0`` for ``bf_min, bf_amp, Av, DR, dm``, and
+          ``>0`` for ``Rv``. Do not use the statistics of a fit this way: without the
+          correlations the intervals of the cluster properties are usually too wide
+
+        A synthetic cluster is generated for each set, and all the properties below are
+        estimated from the same synthetic clusters. The random values of this method are
+        drawn from a generator created from the ``seed`` attribute at each call: calls
+        with the same arguments return the same values, and setting a new ``seed`` takes
+        effect in the next call.
 
         Per-star properties (``stars`` key of the returned dictionary), one array per
         property with a value for each observed star:
@@ -857,12 +872,16 @@ class Synthetic:
         Stars with no valid photometry are assigned ``nan`` values and excluded from
         the cluster properties.
 
-        :param model: Dictionary with the values for the fundamental parameters.
-            Parameters not included take the default values of the object
-        :type model: dict[str, float]
+        :param model: :py:class:`asteca.Sampler` object with the results of a fit of
+            this object, or dictionary with the values for the fundamental parameters.
+            Parameters not included in the dictionary take the default values of the
+            object
+        :type model: Sampler | dict[str, float]
         :param model_std: Dictionary with the standard deviations for the fundamental
-            parameters in the ``model`` argument. Parameters not included are fixed
-        :type model_std: dict[str, float]
+            parameters in the ``model`` dictionary. Parameters not included are fixed.
+            Required if ``model`` is a dictionary, and not used with a
+            :py:class:`asteca.Sampler` object
+        :type model_std: dict[str, float] | None
         :param N_models: Number of sampled models
         :type N_models: int
         :param color_idx: Index of the color used to locate the turn-off point (and
@@ -915,8 +934,14 @@ class Synthetic:
         :raises ValueError:
             - If the `calibrate()` method was not previously called
             - If ``model`` contains unknown parameters or invalid values (as the
-              parameters of :py:meth:`generate`), or ``model_std`` contains unknown
-              parameters or values that are not finite and ``>=0``
+              parameters of :py:meth:`generate`) or more than one value per
+              parameter, or ``model_std`` contains unknown parameters or values that
+              are not finite and ``>=0``
+            - If ``model`` is a dictionary and ``model_std`` is not given, or if it is
+              a :py:class:`asteca.Sampler` object and ``model_std`` is given
+            - If the :py:class:`asteca.Sampler` object was not run, or if this object
+              was calibrated again or its differential reddening model changed after
+              the fit
             - If ``color_idx`` is not ``0``, or ``1`` with a second color defined
             - If ``turn_off`` does not contain four values or has negative STDDEVs,
               or ``galaxy_potential`` or ``disruption`` contain unknown keys
@@ -937,24 +962,14 @@ class Synthetic:
         obs = self._require_calibrated()
 
         from .modules.synthetic import cluster_mass as cm
-        from .modules.synthetic import precompute as pre
         from .modules.synthetic import stellar_stats as sst
-        from .modules.synthetic.engine import FULL_PARAMS
 
-        # Check the arguments before generating the synthetic clusters. The means
-        # pass the same checks as the parameters of generate(), and the STDDEVs must
-        # be finite values >= 0
-        self._engine.validate_params(model)
-        unknown = model_std.keys() - set(FULL_PARAMS)
-        if unknown:
-            raise ValueError(
-                f"Parameter(s) {sorted(unknown)} in 'model_std' not recognized"
-            )
-        bad_std = [k for k, v in model_std.items() if not (np.isfinite(v) and v >= 0)]
-        if bad_std:
-            raise ValueError(
-                f"The STDDEVs in 'model_std' must be finite values >= 0: {bad_std}"
-            )
+        # Random values of this call, from the object's seed (reproducible, and
+        # independent of earlier calls)
+        rng = np.random.default_rng(self.seed)
+        sampled = self._sample_models(rng, model, model_std, N_models)
+
+        # Check the rest of the arguments before generating the synthetic clusters
         self._check_color_idx(color_idx)
         if turn_off is not None:
             if len(turn_off) != 4:
@@ -973,17 +988,6 @@ class Synthetic:
         isochs_young = None
         if isochs_young_path is not None:
             isochs_young = self._young_isochs(isochs_young_path)
-
-        # Fill in the default values. New dictionaries are created so that the ones
-        # passed by the user are not modified
-        model = self.def_params | model
-        model_std = {k: 0 for k in self.def_params} | model_std
-        self._print("\nGenerate synthetic models", 1)
-        self._print("par            : mean +/ STDDEV", 2)
-        for k in ("met", "loga", "bf_min", "bf_amp", "Rv", "DR", "Av", "dm"):
-            self._print(
-                f"{k:<15}: {round(model[k], 4)} +/- {round(model_std[k], 4)}", 2
-            )
 
         # The isochrone with DR=0 is the bluest edge of the synthetic cluster. The
         # turn-off points are located on the isochrone moved to the absorption
@@ -1006,17 +1010,11 @@ class Synthetic:
                 )
             )
 
-        # Random values of this call, from the object's seed (reproducible, and
-        # independent of earlier calls)
-        rng = np.random.default_rng(self.seed)
-
-        # Sample the models and generate their synthetic clusters and isochrones.
-        # Models that result in empty synthetic clusters are discarded
+        # Generate the synthetic clusters and isochrones of the sampled models. Models
+        # that result in empty synthetic clusters are discarded
         models, synthcls, isoch_tracks, max_masses = [], [], [], []
         mass_infos = []
-        for smodel in pre.sample_params(
-            rng, model, model_std, self._engine.sampling_ranges, N_models
-        ):
+        for smodel in sampled:
             mass_info = {}
             isoch_arr, synth_arr = self._synth_one(
                 smodel, isoch_flag=True, isoch_dr_frac=f_to, mass_info=mass_info
@@ -1034,8 +1032,9 @@ class Synthetic:
         N_models_non_empty = len(models)
         if N_models_non_empty == 0:
             raise ValueError("All sampled models produced empty synthetic clusters.")
-        if N_models_non_empty < N_models:
-            warn(f"Empty synthetic arrays generated: {N_models - N_models_non_empty}")
+        N_empty = len(sampled) - N_models_non_empty
+        if N_empty > 0:
+            warn(f"Empty synthetic arrays generated: {N_empty}")
         self._print(f"N_models       : {N_models_non_empty}", 1)
 
         if turn_off is None:
@@ -1046,13 +1045,6 @@ class Synthetic:
             )
         self.turn_off_points = turn_off_points
 
-        # Used to estimate the BSS masses
-        extrinsic_pars = {
-            "values": {k: model[k] for k in ("Av", "dm", "Rv")},
-            "stddevs": {k: model_std[k] for k in ("Av", "dm", "Rv")},
-            "limits": self._engine.sampling_ranges,
-        }
-
         stars, is_binar, in_bss, valid = sst.per_star_properties(
             obs.mag,
             obs.e_mag,
@@ -1062,10 +1054,9 @@ class Synthetic:
             synthcls,
             turn_off_points,
             isochs_young,
-            extrinsic_pars,
+            models,
             self.ext_law,
             self._engine.ext_coefs,
-            rng,
         )
         # Add ID column if it exists
         if obs.star_id is not None:
@@ -1141,6 +1132,86 @@ class Synthetic:
         self._print("\nCluster properties estimated", 1)
 
         return {"stars": stars, "cluster": cluster}
+
+    def _sample_models(
+        self,
+        rng: np.random.Generator,
+        model: "Sampler | dict[str, float]",
+        model_std: dict[str, float] | None,
+        N_models: int,
+    ) -> list[dict[str, float]]:
+        """Sets of parameters used by :py:meth:`derive_properties`, which describes the
+        two ways of sampling them.
+
+        :param rng: Random number generator
+        :type rng: np.random.Generator
+        :param model: Results of a fit, or values of the parameters
+        :type model: Sampler | dict[str, float]
+        :param model_std: STDDEVs of the parameters in the ``model`` dictionary
+        :type model_std: dict[str, float] | None
+        :param N_models: Number of sets
+        :type N_models: int
+
+        :raises ValueError: If ``model`` or ``model_std`` are not valid, see
+            :py:meth:`derive_properties`
+
+        :return: Values of all the parameters of each set, in random order
+        :rtype: list[dict[str, float]]
+        """
+        from .modules.synthetic import precompute as pre
+        from .modules.synthetic.engine import FULL_PARAMS
+        from .sampler import Sampler
+
+        if isinstance(model, Sampler):
+            if model_std is not None:
+                raise ValueError("'model_std' is not used with a Sampler object")
+            # The synthetic clusters must be generated as those of the fit
+            if model._obs is not self._obs or model._engine is not self._engine:
+                raise ValueError(
+                    "The Sampler object was not created from this Synthetic object, or "
+                    + "this object was calibrated again afterwards: create and run a "
+                    + "new Sampler object"
+                )
+            sampled = model._posterior_models(rng, N_models)
+            if self.DR_distribution != model.DR_distribution:
+                raise ValueError(
+                    "The differential reddening model of this object changed from "
+                    + f"'{model.DR_distribution}' to '{self.DR_distribution}' since the "
+                    + "fit. Restore it to derive the properties of the cluster"
+                )
+            self._print("\nGenerate synthetic models from the posterior", 1)
+            return sampled
+
+        # The means pass the same checks as the parameters of generate(), and the
+        # STDDEVs must be finite values >= 0
+        if len(self._engine.validate_params(model)) != 1:
+            raise ValueError("A single value is required for each parameter in 'model'")
+        if model_std is None:
+            raise ValueError("'model_std' is required if 'model' is a dictionary")
+        unknown = model_std.keys() - set(FULL_PARAMS)
+        if unknown:
+            raise ValueError(
+                f"Parameter(s) {sorted(unknown)} in 'model_std' not recognized"
+            )
+        bad_std = [k for k, v in model_std.items() if not (np.isfinite(v) and v >= 0)]
+        if bad_std:
+            raise ValueError(
+                f"The STDDEVs in 'model_std' must be finite values >= 0: {bad_std}"
+            )
+
+        # Fill in the default values. New dictionaries are created so that the ones
+        # passed by the user are not modified
+        model = self.def_params | model
+        model_std = {k: 0 for k in self.def_params} | model_std
+        self._print("\nGenerate synthetic models", 1)
+        self._print("par            : mean +/ STDDEV", 2)
+        for k in ("met", "loga", "bf_min", "bf_amp", "Rv", "DR", "Av", "dm"):
+            self._print(
+                f"{k:<15}: {round(model[k], 4)} +/- {round(model_std[k], 4)}", 2
+            )
+        return pre.sample_params(
+            rng, model, model_std, self._engine.sampling_ranges, N_models
+        )
 
     def get_isochrone(
         self, fit_params: dict, color_idx: int = 0, full_track: bool = False
@@ -1234,7 +1305,7 @@ class Synthetic:
 
     def _young_isochs(self, path: str) -> np.ndarray:
         """Isochrones with ``log(age)<=7`` used to estimate the BSS masses in
-        :py:meth:`cluster_properties`, loaded from ``path`` with the same model and
+        :py:meth:`derive_properties`, loaded from ``path`` with the same model and
         filters as the main isochrones. They are kept for later calls with the same
         path. The second color is not loaded, the BSS masses are estimated from the
         magnitude and the first color only

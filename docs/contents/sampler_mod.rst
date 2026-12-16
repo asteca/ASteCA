@@ -107,9 +107,10 @@ API for the interpretation of each value.
     # Print the effective sample size of the posterior samples
     print(summ["ess_unique"])
 
-    # You can use the median and standard deviation of the parameters as input
-    # for the cluster_properties() method
-    props = synthcl.cluster_properties(summ["median"], summ["std"])
+    # Derive the stellar masses, binary fraction, blue stragglers and cluster masses
+    props = synthcl.derive_properties(sampler)
+
+See :ref:`post_process_parameters` for a description of these properties.
 
 The posterior samples are returned by :py:meth:`asteca.Sampler.posterior`, with their
 importance weights, or resampled to equally weighted samples with ``resample=True``

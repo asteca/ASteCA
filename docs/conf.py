@@ -69,7 +69,7 @@ autosummary_context = {
         "Synthetic": [
             "calibrate",
             "generate",
-            "cluster_properties",
+            "derive_properties",
             "get_isochrone",
             "cmd_overlap",
         ],

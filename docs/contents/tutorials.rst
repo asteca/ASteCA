@@ -49,7 +49,7 @@ of the three fitting notebooks, with comparison Color-Magnitude Diagrams (CMDs).
 
 
 The :ref:`post_process_ntbk` notebook shows how to apply the
-:meth:`asteca.Synthetic.cluster_properties` method, which samples a set of synthetic
+:meth:`asteca.Synthetic.derive_properties` method, which samples a set of synthetic
 clusters around the fitted parameters of the observed cluster and uses them to
 estimate per-star masses and probabilities of being binary systems and blue straggler
 stars, the cluster's binary fraction and number of blue stragglers, and various

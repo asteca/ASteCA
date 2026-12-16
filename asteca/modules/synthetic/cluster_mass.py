@@ -78,7 +78,7 @@ def cluster_masses(
     disrup: dict[str, float],
 ) -> dict[str, np.ndarray]:
     """Masses of the cluster for each sampled model, used by
-    :py:meth:`asteca.Synthetic.cluster_properties`.
+    :py:meth:`asteca.Synthetic.derive_properties`.
 
     The initial, evolutionary and dynamical masses require the ambient density:
     ``rho_amb`` if given, else estimated from the position ``radec_c``. If both are

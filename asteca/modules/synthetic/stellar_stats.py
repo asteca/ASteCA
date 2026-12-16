@@ -108,13 +108,12 @@ def per_star_properties(
     synthcls: list[np.ndarray],
     turn_off_points: dict,
     isochs_young: np.ndarray | None,
-    extrinsic_pars: dict,
+    models: list[dict[str, float]],
     ext_law: str,
     ext_coefs: np.ndarray,
-    rng: np.random.Generator,
 ) -> tuple[dict, np.ndarray, np.ndarray, np.ndarray]:
     """Per-star masses and probabilities of the observed stars, used by
-    :py:meth:`asteca.Synthetic.cluster_properties`
+    :py:meth:`asteca.Synthetic.derive_properties`
 
     :param cluster_mag: Magnitudes of the observed stars
     :type cluster_mag: np.ndarray
@@ -134,15 +133,12 @@ def per_star_properties(
     :param isochs_young: Isochrones with ``log(age)<=7`` (see
         :py:func:`young_isochrones`), or ``None``
     :type isochs_young: np.ndarray | None
-    :param extrinsic_pars: Values and STDDEVs of the extrinsic parameters, and the
-        valid range of each parameter (``values, stddevs, limits``)
-    :type extrinsic_pars: dict
+    :param models: Parameters of each synthetic cluster in ``synthcls``
+    :type models: list[dict[str, float]]
     :param ext_law: Extinction law
     :type ext_law: str
     :param ext_coefs: Extinction coefficients
     :type ext_coefs: np.ndarray
-    :param rng: Random number generator
-    :type rng: np.random.Generator
 
     :return: Dictionary of per-star arrays, the masks of the observed stars
         classified as binary systems (matched to a binary system and outside of its
@@ -183,10 +179,9 @@ def per_star_properties(
         bss_mass_median, bss_mass_stddev = bss_masses(
             cluster_mag,
             cluster_colors[0],
-            extrinsic_pars,
+            models,
             ext_law,
             ext_coefs,
-            rng,
             isochs_young,
         )
     else:
@@ -448,62 +443,47 @@ def young_isochrones(met_age_dict: dict, theor_tracks: np.ndarray) -> np.ndarray
 def bss_masses(
     cluster_mag: np.ndarray,
     cluster_color: np.ndarray,
-    extrinsic_pars: dict,
+    models: list[dict[str, float]],
     ext_law: str,
     ext_coefs: np.ndarray,
-    rng: np.random.Generator,
     isochs_young: np.ndarray,
-    N_models: int = 100,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Identify the masses of blue straggler stars (BSS) by finding the closest
     point on every young isochrone/model realization.
 
+    Each realization is a young isochrone moved to the ``dm, Av, Rv`` of a model. The
+    models are assigned one isochrone each, cycling through the isochrones (or the
+    models are cycled, if there are fewer models than isochrones). This gives the same
+    masses as combining all the models with all the isochrones, at a fraction of the
+    cost: the scatter depends on the number of models.
+
     :param cluster_mag: Photometric magnitudes of the stars in the cluster.
     :type cluster_mag: np.ndarray
     :param cluster_color: Photometric colors of the stars in the cluster.
     :type cluster_color: np.ndarray
-    :param extrinsic_pars: Values and STDDEVs of the extrinsic parameters, and the
-        valid range of each parameter (``values, stddevs, limits``)
-    :type extrinsic_pars: dict
+    :param models: Parameters of each sampled model, in random order.
+    :type models: list[dict[str, float]]
     :param ext_law: Extinction law.
     :type ext_law: str
     :param ext_coefs: List of extinction coefficients.
     :type ext_coefs: np.ndarray
-    :param rng: Random number generator.
-    :type rng: np.random.Generator
     :param isochs_young: Isochrones with ``log(age)<=7``, shape ``(Na, Nm, 3, Ni)``
         (see :py:func:`young_isochrones`)
     :type isochs_young: np.ndarray
-    :param N_models: Number of models to use in the estimation of BSS masses
-    :type N_models: int
 
     :return: Median and STDDEVS of BSS mass estimated for each observed star.
     :rtype: tuple[np.ndarray, np.ndarray]
     """
     from . import generate as gen
-    from . import precompute as pre
 
     # Dummy values
     dr_frac = np.array([])
     # Set DR=0 to avoid disrupting the isochrone.
     dr = 0.0
 
-    # Sample extrinsic parameter values
-    Na, Nm = isochs_young.shape[:2]
-    N_samples = max(1, int(N_models / (Na * Nm) + 1))
-    # Truncated to the valid ranges of the parameters
-    sampled_models = {
-        k: pre.truncnorm_sample(
-            rng,
-            f_val,
-            extrinsic_pars["stddevs"][k],
-            extrinsic_pars["limits"][k][0],
-            extrinsic_pars["limits"][k][1],
-            N_samples,
-        )
-        for k, f_val in extrinsic_pars["values"].items()
-    }
+    # One isochrone per (age, metallicity)
+    isochs = isochs_young.reshape(-1, *isochs_young.shape[2:])
 
     n_stars = cluster_mag.size
     valid = np.isfinite(cluster_mag) & np.isfinite(cluster_color)
@@ -513,40 +493,34 @@ def bss_masses(
     # One column per isochrone/model realization, valid stars only.
     masses = []
 
-    for isoch_age in isochs_young:
-        for isochrone in isoch_age:
-            for rv, av, dm in zip(
-                sampled_models["Rv"],
-                sampled_models["Av"],
-                sampled_models["dm"],
-            ):
-                # Move theoretical isochrone.
-                isoch_moved = gen.apply_distance(
-                    isochrone.copy(),  # copy to avoid overwriting in apply_distance()
-                    dm,
-                )
-                # Only the magnitude and first color are present in the
-                # (magnitude, color, initial mass) array: drop the coefficients of
-                # a second color, which would otherwise be applied to the mass row
-                isoch = gen.apply_extinction(
-                    ext_law,
-                    ext_coefs[:2],
-                    dr_frac,
-                    av,
-                    dr,
-                    rv,
-                    isoch_moved,
-                )
+    for i in range(max(len(models), len(isochs))):
+        model = models[i % len(models)]
+        # Move theoretical isochrone.
+        isoch_moved = gen.apply_distance(
+            # copy to avoid overwriting in apply_distance()
+            isochs[i % len(isochs)].copy(),
+            model["dm"],
+        )
+        # Only the magnitude and first color are present in the
+        # (magnitude, color, initial mass) array: drop the coefficients of
+        # a second color, which would otherwise be applied to the mass row
+        isoch = gen.apply_extinction(
+            ext_law,
+            ext_coefs[:2],
+            dr_frac,
+            model["Av"],
+            dr,
+            model["Rv"],
+            isoch_moved,
+        )
 
-                isoch_mag = np.asarray(isoch[0], dtype=float)
-                isoch_color = np.asarray(isoch[1], dtype=float)
-                isoch_mass = np.asarray(isoch[2])
+        isoch_mag = np.asarray(isoch[0], dtype=float)
+        isoch_color = np.asarray(isoch[1], dtype=float)
+        isoch_mass = np.asarray(isoch[2])
 
-                # Closest point on THIS isochrone for each star
-                closest_idx = closest_isoch_point(
-                    star_mag, star_color, isoch_mag, isoch_color
-                )
-                masses.append(isoch_mass[closest_idx])
+        # Closest point on THIS isochrone for each star
+        closest_idx = closest_isoch_point(star_mag, star_color, isoch_mag, isoch_color)
+        masses.append(isoch_mass[closest_idx])
 
     # (N_valid_stars, N_realizations)
     mass_table = np.column_stack(masses)
