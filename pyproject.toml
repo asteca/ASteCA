@@ -23,8 +23,6 @@ dependencies = [
     "astropy>=7.2.0",
     "numpy>=2.4.0",
     "pandas>=2.3",
-    # Reads the UCC members file with pandas (same minimum version as pandas' own
-    # 'parquet' extra)
     "pyarrow>=16.0",
     "scipy>=1.17.0"
 ]
