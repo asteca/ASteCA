@@ -271,6 +271,9 @@ def stellar_masses(
 
     # Only query stars with valid photometry
     obs_phot_valid = obs_phot[:, valid_msk].T
+    obs_cmd = None
+    if _HAS_NUMBA and m_ini_idx == 2 and np.isfinite(obs_phot_valid).all():
+        obs_cmd = np.ascontiguousarray(obs_phot_valid.T, dtype=float)
 
     # Assign primary and secondary masses for each sampled model
     m12_obs = []
@@ -279,8 +282,13 @@ def stellar_masses(
         isoch_phot = isoch[:m_ini_idx] / phot_scales[:, None]
 
         # Find photometrically closest synthetic stars
-        tree = KDTree(isoch_phot.T)
-        _, close_stars_idxs = tree.query(obs_phot_valid, k=1)
+        if obs_cmd is not None and np.isfinite(isoch_phot).all():
+            close_stars_idxs = closest_isoch_point(
+                *obs_cmd, *isoch_phot, kdtree_ties=True
+            )
+        else:
+            tree = KDTree(isoch_phot.T)
+            _, close_stars_idxs = tree.query(obs_phot_valid, k=1)
 
         # Primary and secondary masses
         masses = isoch[m_ini_idx:, close_stars_idxs]
@@ -575,6 +583,8 @@ def closest_isoch_point(
     star_color: np.ndarray,
     isoch_mag: np.ndarray,
     isoch_color: np.ndarray,
+    *,
+    kdtree_ties: bool = False,
 ) -> np.ndarray:
     """Index of the closest isochrone point (Euclidean distance in the
     magnitude-color plane) for each star.
@@ -594,19 +604,24 @@ def closest_isoch_point(
     :type isoch_mag: np.ndarray
     :param isoch_color: Colors of the isochrone points.
     :type isoch_color: np.ndarray
+    :param kdtree_ties: Use the KD-tree if any nearest points are tied, to
+        preserve the original mass assignments in ``stellar_masses``.
+    :type kdtree_ties: bool
 
     :return: Index of the closest isochrone point for each star.
     :rtype: np.ndarray
     """
     if _HAS_NUMBA:
         order = np.argsort(isoch_mag, kind="stable")
-        return _closest_isoch_point_nb(
+        idx, tied = _closest_isoch_point_nb(
             star_mag,
             star_color,
             np.ascontiguousarray(isoch_mag[order]),
             np.ascontiguousarray(isoch_color[order]),
             order.astype(np.int64),
         )
+        if not (kdtree_ties and tied):
+            return idx
 
     tree = KDTree(np.column_stack((isoch_mag, isoch_color)))
     _, idx = tree.query(np.column_stack((star_mag, star_color)))
@@ -619,17 +634,19 @@ if _HAS_NUMBA:
     def _closest_isoch_point_nb(star_mag, star_color, iso_mag_s, iso_col_s, iso_idx_s):
         """Pruned nearest-point search. ``iso_mag_s`` is sorted in increasing
         order and ``iso_idx_s`` holds the original index of each sorted point.
-        Squared distances are computed exactly as in the NumPy version, so the
-        selected points are identical."""
+        Return the lowest index at the minimum squared distance for each star
+        and whether any star has multiple nearest points."""
         n = star_mag.size
         Ni = iso_mag_s.size
         out = np.empty(n, np.int64)
+        any_tie = False
         for i in range(n):
             m = star_mag[i]
             c = star_color[i]
             j = np.searchsorted(iso_mag_s, m)
             best = np.inf
             b = Ni
+            tied = False
             # Brighter-to-fainter half: |m - mag| grows with k
             k = j
             while k < Ni:
@@ -637,9 +654,13 @@ if _HAS_NUMBA:
                 if dm2 > best:
                     break
                 d2 = dm2 + (c - iso_col_s[k]) ** 2
-                if d2 < best or (d2 == best and iso_idx_s[k] < b):
+                if d2 < best:
                     best = d2
                     b = iso_idx_s[k]
+                    tied = False
+                elif d2 == best:
+                    b = min(b, iso_idx_s[k])
+                    tied = True
                 k += 1
             # Other half: |m - mag| grows as k decreases
             k = j - 1
@@ -648,10 +669,15 @@ if _HAS_NUMBA:
                 if dm2 > best:
                     break
                 d2 = dm2 + (c - iso_col_s[k]) ** 2
-                if d2 < best or (d2 == best and iso_idx_s[k] < b):
+                if d2 < best:
                     best = d2
                     b = iso_idx_s[k]
+                    tied = False
+                elif d2 == best:
+                    b = min(b, iso_idx_s[k])
+                    tied = True
                 k -= 1
+            any_tie |= tied
             # All-NaN isochrone: fall back to index 0 (as np.argmin would)
             out[i] = b if b < Ni else 0
-        return out
+        return out, any_tie
