@@ -128,6 +128,19 @@ All the data arguments are optional, but the ones given **must** have the same l
 Every data dimension except ``(ra, dec)``, ``star_id`` and ``probs`` requires its
 uncertainty (``e_mag, e_color, e_color2, e_plx, e_pmra, e_pmde``)
 
+Other arguments that can be passed when creating the object are:
+
+- ``star_id``: per-star identifiers (e.g.: Gaia DR3 ``Source`` column)
+- ``max_mag`` or ``max_mag_perc`` (only one of them): the stars fainter than the given
+  magnitude, or than the given percentile of the magnitude distribution, are removed
+  when the object is created (requires ``mag``)
+- ``color2, e_color2``: a second color and its uncertainty
+- ``probs``: per-star membership probabilities estimated by other means (see
+  :ref:`members_other`)
+
+See :py:class:`asteca.Cluster` for a full list of the arguments that can be passed when
+creating the object.
+
 To separate the members from the field stars in the loaded field, we must first estimate
 the cluster's center coordinates (see :ref:`structure`; the radius is currently set by
 the user), and its approximate number of members (see :ref:`nmembers`).

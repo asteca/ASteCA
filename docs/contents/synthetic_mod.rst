@@ -5,7 +5,7 @@ Synthetic module
 
 The :py:class:`asteca.Synthetic` class allows generating synthetic clusters from:
 
-1. A set of theoretical isochrones, loaded when the object is created
+1. A set of theoretical isochrones
 2. A dictionary of fundamental parameters
 3. A :py:class:`asteca.Cluster` object (optional)
 
