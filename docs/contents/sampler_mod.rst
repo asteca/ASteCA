@@ -317,9 +317,10 @@ Using your own likelihood and sampler
 The :py:class:`asteca.Sampler` class uses a fixed likelihood (see :ref:`plr`). To use
 a different likelihood or distance, or a sampler of your own choosing (see this list
 of Python-based `MCMC and ABC packages`_), generate the synthetic clusters with
-:py:meth:`asteca.Synthetic.generate` (with ``batch=True`` for samplers that evaluate
-many models at once) and compare them with the observed
-cluster in any way you see fit. For example:
+:py:meth:`asteca.Synthetic.generate` and compare them with the observed cluster.
+For samplers that evaluate many models at once, pass one array per parameter.
+This returns a :ref:`batch <ref_generate_batch>` even when only one model
+remains after filtering.
 
 .. code-block:: python
 
@@ -328,12 +329,12 @@ cluster in any way you see fit. For example:
 
     def my_log_likelihood(x):
         # 'x' is an array of shape (N_models, N_params)
-        synth_list = synthcl.generate(dict(zip(names, x.T)), batch=True)
+        synth_list = synthcl.generate(dict(zip(names, x.T)))
         return np.array([my_lkl(my_cluster, synth) for synth in synth_list])
 
 where ``my_lkl()`` is the user's function comparing the observed cluster with a
 synthetic cluster, whose first rows are ``[mag, color, (color2)]`` (see
-:ref:`ref_generating`). See the :ref:`paramfit_ntbk` notebook for a complete example
+:ref:`ref_generate_synth`). See the :ref:`paramfit_ntbk` notebook for a complete example
 using a simple user-defined distance and the `pyABC`_ package, and the
 :ref:`paramfit_emcee_ntbk` notebook for a user-defined likelihood and the `emcee`_
 package.

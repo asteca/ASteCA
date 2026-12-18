@@ -1,6 +1,6 @@
 import dataclasses
 from collections.abc import Sequence
-from typing import TYPE_CHECKING, Literal, overload
+from typing import TYPE_CHECKING, overload
 
 import numpy as np
 
@@ -49,7 +49,7 @@ class Synthetic:
     given a :py:class:`Cluster <asteca.Cluster>` object and a set of input fundamental
     parameters (metallicity, age, distance, extinction, etc.).
 
-    See the :ref:`ref_creating` section for details on the isochrones, and the
+    See the :ref:`ref_create_synth` section for details on the isochrones, and the
     :ref:`synthetic_module` section for details on the synthetic clusters.
 
     :param isochs_model: Isochrone service that generated the files, one of:
@@ -546,40 +546,29 @@ class Synthetic:
         self._print(f"Max magnitude  : {engine.max_mag:.2f}", 1)
         self._print("Error distribution loaded", 1)
 
-    # The return type depends on 'batch': one array, or a list of arrays
     @overload
     def generate(
         self,
-        params: dict | None = None,
-        N_stars: int = 100,
-        batch: Literal[False] = False,
+        params: dict[str, float] | None = None,
+        N_stars: int | None = None,
+        *,
         show_errors: bool = False,
     ) -> np.ndarray: ...
 
     @overload
     def generate(
         self,
-        params: dict | None = None,
-        N_stars: int = 100,
+        params: dict,
+        N_stars: int | None = None,
         *,
-        batch: Literal[True],
-        show_errors: bool = False,
-    ) -> list[np.ndarray]: ...
-
-    @overload
-    def generate(
-        self,
-        params: dict | None = None,
-        N_stars: int = 100,
-        batch: bool = False,
         show_errors: bool = False,
     ) -> np.ndarray | list[np.ndarray]: ...
 
     def generate(
         self,
         params: dict | None = None,
-        N_stars: int = 100,
-        batch: bool = False,
+        N_stars: int | None = None,
+        *,
         show_errors: bool = False,
     ) -> np.ndarray | list[np.ndarray]:
         """Generate a synthetic cluster, or a batch of synthetic clusters.
@@ -599,22 +588,21 @@ class Synthetic:
         If the object was calibrated with :py:meth:`calibrate`, the synthetic cluster
         contains up to the same number of stars as the observed cluster (with valid
         photometry), and is cut at its maximum magnitude and assigned its
-        uncertainties. Otherwise, ``N_stars`` stars are generated with no magnitude
-        cut and no uncertainties.
+        uncertainties; ``N_stars`` is ignored, with a warning if it is given.
+        Otherwise, ``N_stars`` stars are generated with no magnitude cut and no
+        uncertainties.
 
-        With ``batch=True`` many synthetic clusters are generated in a single call.
-        The ``params`` dictionary then holds an array of values for each parameter,
-        all with the same length (the number of models), or a single value shared by
-        all the models. Parameters not included take the default values defined in the
-        :py:class:`Synthetic` object. E.g., for an array ``x`` of shape
-        ``(N_models, N_params)`` with the values of the parameters in ``names``:
-        ``params = dict(zip(names, x.T))``. The results are identical to calling this
-        method with ``batch=False`` for each set of parameters, but faster: with
-        `numba <https://numba.pydata.org/>`__ installed the whole batch is generated
-        in a single compiled call, which removes the Python overhead of each call (the
-        gain is largest for clusters with few stars). **Without numba there is no
-        speedup**: each model is generated as with ``batch=False``, which is
-        equivalent to (and as fast as) a loop.
+        If any parameter is a 1D array or sequence, the result is a list of
+        synthetic clusters, even for a single model. Scalars, zero-dimensional
+        arrays and length-one sequences are shared across models. All other
+        arrays must have the same length. For example, for an array ``x`` of
+        shape ``(N_models, N_params)`` with parameter names in ``names``, use
+        ``params = dict(zip(names, x.T))``.
+
+        Each cluster is identical to the one generated separately with scalar
+        parameters. With `numba <https://numba.pydata.org/>`__ installed, the
+        whole batch is generated in a single compiled call. Without numba,
+        batching offers no speedup over a loop.
 
         This method is the entry point to combine the synthetic clusters with a
         likelihood or distance and a sampler of the user's choosing (see
@@ -623,25 +611,20 @@ class Synthetic:
         A ``ValueError`` is raised if a parameter is not recognized, if ``met`` or
         ``loga`` are outside of the ranges of the loaded isochrones, if any of
         ``bf_min, bf_amp, Av, DR, dm`` is negative, if ``Rv<=0``, or if any value is
-        ``nan`` (for any of the models if ``batch=True``). The same values are
-        accepted with ``batch=True`` and ``batch=False``.
+        ``nan``. The same checks apply to every model in a batch.
 
-        :param params: Dictionary containing the values for the fundamental parameters,
-            a single value per parameter, or an array of values (one per model) if
-            ``batch=True``.
+        :param params: Dictionary of fundamental parameters, each a scalar or
+            a one-dimensional array or sequence of values.
         :type params: dict | None
-        :param N_stars: Number of synthetic stars to generate. Only used if the
-            object was not calibrated; after calling :py:meth:`calibrate` the
-            synthetic clusters contain up to as many stars as the observed cluster
-            (with valid photometry) and this argument is ignored. The memory required
-            grows with it (``~0.2`` GB per million stars), a warning is shown above
-            ``10^6`` stars.
-        :type N_stars: int
-        :param batch: If ``True``, generate one synthetic cluster for each set of
-            parameters in ``params`` and return them in a list.
-        :type batch: bool
-        :param show_errors: If ``True``, possible errors will be printed to the screen.
-            Useful for debugging. Only used if ``batch=False``.
+        :param N_stars: Number of synthetic stars to generate, ``100`` if ``None``.
+            Only used if the object was not calibrated; after calling
+            :py:meth:`calibrate` the synthetic clusters contain up to as many stars as
+            the observed cluster (with valid photometry), and this argument is ignored
+            with a warning. The memory required grows with it (``~0.2`` GB per million
+            stars), a warning is shown above ``10^6`` stars.
+        :type N_stars: int | None
+        :param show_errors: If ``True``, print the reason for an empty synthetic
+            cluster. Ignored for batches.
         :type show_errors: bool
 
         :return: Returns a ``np.array`` containing a synthetic cluster
@@ -649,11 +632,24 @@ class Synthetic:
             the magnitude, ``c1`` is the color, ``c2`` is the optional second color,
             and ``mass, mass_b`` are the masses of the primary and secondary components
             of the binary systems, respectively (if generated). If the system is a
-            single star, then ``mass_b==np.nan``. If ``batch=True``, a list with one
+            single star, ``mass_b`` is ``NaN``. A batch returns a list with one
             such array per model.
         :rtype: np.ndarray | list[np.ndarray]
         """
-        if batch:
+        if N_stars is None:
+            N_stars = 100
+        elif self._obs is not None:
+            warn(
+                f"'N_stars={N_stars}' is ignored: the object is calibrated, and the "
+                + "number of stars is set by the observed cluster "
+                + f"(up to {self._engine.N_synth})",
+                stacklevel=2,
+            )
+
+        # Validation broadcasts scalars and length-one arrays to the same shape.
+        if params and any(
+            np.ndim(v) == 1 for v in params.values() if not np.isscalar(v)
+        ):
             engine = self._sized_engine(N_stars)
             return engine.synth_batch(
                 engine.validate_params(params), self.DR_distribution
@@ -810,7 +806,13 @@ class Synthetic:
         estimated from the same synthetic clusters. The random values of this method are
         drawn from a generator created from the ``seed`` attribute at each call: calls
         with the same arguments return the same values, and setting a new ``seed`` takes
-        effect in the next call.
+        effect in the next call. The random values used to generate the synthetic
+        clusters (set by :py:meth:`calibrate`) are shared by all of them, so the spread
+        of the properties reflects the uncertainty in the fundamental parameters, not
+        that of the random realization. If all the parameters are fixed (``model_std``
+        empty or all zeros) and the turn-off point is not given or has STDDEVs equal to
+        zero, the synthetic clusters would be identical: a single one is generated
+        (with a warning), and no uncertainties are estimated.
 
         Per-star properties (``stars`` key of the returned dictionary), one array per
         property with a value for each observed star:
@@ -883,7 +885,8 @@ class Synthetic:
             Required if ``model`` is a dictionary, and not used with a
             :py:class:`asteca.Sampler` object
         :type model_std: dict[str, float] | None
-        :param N_models: Number of sampled models
+        :param N_models: Number of sampled models (a single one if all the parameters
+            are fixed, see above)
         :type N_models: int
         :param color_idx: Index of the color used to locate the turn-off point (and
             the BSS region). If two colors are defined, set to ``0`` to use the first
@@ -932,7 +935,8 @@ class Synthetic:
             <https://doi.org/10.1093/mnras/stad1038>`__)
         :type disruption: dict[str, float] | None
         :param return_arrays: If ``True``, return the per-model values of the
-            cluster properties instead of their percentiles
+            cluster properties instead of their percentiles (arrays of length one if
+            all the parameters are fixed)
         :type return_arrays: bool
 
         :raises ValueError:
@@ -983,6 +987,23 @@ class Synthetic:
                 )
             if turn_off[2] < 0 or turn_off[3] < 0:
                 raise ValueError("The STDDEVs in 'turn_off' must be >= 0")
+
+        # With all the parameters fixed (and a fixed turn-off point, if given) the
+        # synthetic clusters are identical, as the random values are shared by all of
+        # them: a single one is generated
+        if (
+            model_std is not None
+            and not any(model_std.values())
+            and (turn_off is None or not any(turn_off[2:]))
+        ):
+            warn(
+                "All the parameters are fixed: a single synthetic cluster is "
+                + "generated, and no uncertainties are estimated (STDDEVs are 0 "
+                + "except for 'mass_bss_std', probabilities are 0 or 1)",
+                stacklevel=2,
+            )
+            sampled = sampled[:1]
+
         if rho_amb is not None and not (np.isfinite(rho_amb) and rho_amb > 0):
             raise ValueError(f"'rho_amb' must be a finite value > 0, got {rho_amb}")
         gal_pot = cm.merge_defaults(
@@ -1231,7 +1252,7 @@ class Synthetic:
         parameters outside of their valid ranges), and if ``color_idx`` is not ``0``,
         or ``1`` with a second color defined.
 
-        See :ref:`ref_generating` for more details.
+        See :ref:`ref_basic_generation` for more details.
 
         :param fit_params: Dictionary with the values for the fundamental parameters.
             Parameters not included take the default values defined in the
@@ -1496,10 +1517,7 @@ class Synthetic:
         engine = self._sized_engine(N_stars)
         P = engine.validate_params(params)
         if P.shape[0] != 1:
-            raise ValueError(
-                "A single value is required for each parameter (use 'batch=True' to "
-                + "generate several synthetic clusters)"
-            )
+            raise ValueError("A single value is required for each parameter")
         return engine.synth_one(
             P[0],
             self.DR_distribution,

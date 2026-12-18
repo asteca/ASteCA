@@ -4,28 +4,25 @@ Synthetic module
 ################
 
 The :py:class:`asteca.Synthetic` class generates synthetic stellar clusters from
-theoretical isochrones. Once you have :ref:`created the object <ref_creating>`,
-you can use it in two ways.
+theoretical isochrones. The basic workflow is:
 
-* :ref:`Generate synthetic clusters <ref_generating>` for a chosen set of
-  fundamental parameters and number of stars.
-* :ref:`Work with an observed cluster <synthetic_observed>` to match
-  its star count, magnitude limit and photometric uncertainties. You can then
-  fit the cluster, check the fit and :ref:`estimate stellar and cluster properties
-  <post_process_parameters>`.
+1. :ref:`ref_create_synth`
+2. :ref:`ref_generate_synth`
+3. :ref:`synthetic_fit`
 
 For the assumptions behind the simulations and derived quantities, see
 :ref:`synthetic_models`.
 
 
-.. _ref_creating:
 
-Creating the object
-*******************
+
+.. _ref_create_synth:
+
+Create the object
+*****************
 
 Create the object once and reuse it for different sets of parameters or observed
-clusters. This example loads PARSEC isochrones for Gaia photometry and generates a
-cluster with the :ref:`default parameters <ref_generating>`.
+clusters. This example loads PARSEC isochrones for Gaia photometry:
 
 .. code-block:: python
 
@@ -40,7 +37,6 @@ cluster with the :ref:`default parameters <ref_generating>`.
         color_effl=(5182.58, 7825.08),
         seed=457304,
     )
-    synth_arr = synthcl.generate()
 
 The first four arguments to :py:class:`asteca.Synthetic` are required:
 
@@ -56,41 +52,29 @@ The first four arguments to :py:class:`asteca.Synthetic` are required:
   filter minus the second (e.g.: ``("G_BPmag", "G_RPmag")`` means
   :math:`G_{\rm BP}-G_{\rm RP}`)
 
-The default :ref:`extinction law <extinction_law>`, ``CCMO``, also requires effective
-wavelengths in Å for the magnitude (``magnitude_effl``) and the color filters 
-(``color_effl``), in the same order as the filter names. You can obtain these values
-from the
+
+The effective wavelengths of the filters (``magnitude_effl, color_effl``) are required
+for the default :ref:`extinction law <extinction_law>`, ``CCMO``. They are given in
+Ångström (Å) and the ``color_effl`` values must be in the same order as the filter
+names given in ``color``. You can obtain the effective wavelengths values from the
 `CMD service <http://stev.oapd.inaf.it/cgi-bin/cmd>`_,
 `pyphot <https://mfouesneau.github.io/pyphot/libcontent.html>`_ or the
 `Filter Profile Service <http://svo2.cab.inta-csic.es/theory/fps/>`_.
 If you use the ``ext_law="GAIADR3"`` extinction law (Gaia DR3 data only), both
 wavelength arguments are ignored and can be omitted.
 
-You can also pass the following optional arguments by name:
-
-* ``color2`` and ``color2_effl`` define a second color and its effective
-  wavelengths with ``CCMO``, e.g.
-  ``color2=("G_BPmag", "Gmag")`` and ``color2_effl=(5182.58, 6390.7)``.
-* ``z_to_FeH`` sets the solar metallicity used to express ``met`` and its prior
-  in :math:`[\mathrm{Fe/H}]`, e.g. ``z_to_FeH=0.0152`` for PARSEC
-  (see the `CMD input form <http://stev.oapd.inaf.it/cgi-bin/cmd>`_).
-* ``parsec_rm_stages`` removes PARSEC stages with labels at or above the
-  specified value. The default of ``9.0`` excludes the post-AGB stage, listed as
-  `in preparation <https://stev.oapd.inaf.it/cmd/faq.html>`_.
-* ``IMF_name`` selects the :ref:`initial mass function <synthetic_imf>`.
-* ``gamma`` selects the :ref:`binary mass-ratio distribution <mass_ratio_distribution>`.
-* ``DR_distribution`` selects the :ref:`differential reddening model <dr_models>`.
-* ``def_params`` sets the :ref:`fundamental parameter defaults <ref_generating>`.
-* ``seed`` lets you reproduce the same random draws across objects. If omitted,
-  **ASteCA** chooses a seed when it creates the object.
+A description of all the extra optional arguments can be seen in the API documentation
+of the class :py:meth:`asteca.Synthetic`.
 
 
 
 
-.. _ref_generating:
 
-Generating synthetic clusters
-*****************************
+
+.. _ref_generate_synth:
+
+Generate synthetic clusters
+***************************
 
 Each synthetic cluster has eight fundamental parameters. You can supply any subset
 in a dictionary. Missing values come from ``synthcl.def_params``, which you can set
@@ -129,124 +113,201 @@ defaults are given below.
       - ``3.1``
 
 
-The nonnegative
-parameters ``bf_min`` and ``bf_amp`` set the :ref:`probability of binarity
+The ``bf_min`` and ``bf_amp`` parameters set the :ref:`probability of binarity
 <multiplicity_fraction>` as a function of primary mass. Set both to zero to
-generate only single stars.
-
-The distance modulus ``dm``, extinction ``Av`` and differential reddening ``DR`` must be
-nonnegative. Each star receives an extinction between ``Av`` and ``Av + DR``
-(see :ref:`dr_models`). The ratio ``Rv`` must be positive and affects only
+generate only single stars. Each star receives an extinction between ``Av`` and
+``Av + DR`` (see :ref:`dr_models`). The ratio ``Rv`` must be positive and affects only
 the ``CCMO`` :ref:`extinction law <extinction_law>`.
 
+The following sections show three ways to use the synthetic cluster generator:
+
+* :ref:`Basic generation <ref_basic_generation>` generate synthetic clusters
+  for a chosen set of fundamental parameters and number of stars.
+* :ref:`Work with an observed cluster <synthetic_observed>` to match
+  its star count, magnitude limit and photometric uncertainties. You can then
+  fit the cluster, check the fit and :ref:`estimate stellar and cluster properties
+  <post_process_parameters>`.
+* :ref:`Generate in batches <ref_generate_batch>` to produce multiple clusters
+  with different parameters in one call.
+
+
+
+
+.. _ref_basic_generation:
+
+Basic generation
+================
 
 To generate a synthetic cluster, call :py:meth:`asteca.Synthetic.generate` with a
 parameter dictionary and the desired number of stars (``N_stars=100`` by default).
+This example generates three clusters with different ages, distances and extinctions:
 
 .. code-block:: python
 
-    params = {"met": 0.0152, "loga": 8.0, "Av": 0.1, "dm": 8.0}
-    synth_arr = synthcl.generate(params, N_stars=2000)
-    mag, color, mass_single, mass_binar = synth_arr
+    # The parameters for three synthetic clusters
+    params_list = [
+        {"met": 0.0152, "loga": 7.5, "dm": 8.0, "Av": 0.1, "DR": 0.0},
+        {"met": 0.0152, "loga": 8.5, "dm": 9.0, "Av": 0.5, "DR": 0.5},
+        {"met": 0.025, "loga": 9.5, "dm": 10.0, "Av": 1.0, "DR": 0.0},
+    ]
+
+    # Generate the clusters and store them in a list
+    synth_arrs = []
+    for params in params_list:
+        synth_arrs.append(synthcl.generate(params, N_stars=1000))
+
+    # Unpack the first cluster's data into separate arrays
+    mag, color, mass_single, mass_binar = synth_arrs[0]
 
 Each column represents one stellar system. The rows contain the magnitude, the
 color or colors, and the primary and secondary masses in :math:`M_\odot`. The
 secondary mass is ``NaN`` for single stars. With two colors, the second color
 occupies the third row, before the masses. 
 
-Use the same parameter dictionary with :py:meth:`asteca.Synthetic.get_isochrone`
-to overlay the single-star sequence on the CMD.
+Use the same parameter dictionaries with :py:meth:`asteca.Synthetic.get_isochrone`
+to overlay the single-star sequence on each CMD.
 
 .. code-block:: python
 
-    isoch_mag, isoch_color = synthcl.get_isochrone(params)
+    isochs = [synthcl.get_isochrone(params) for params in params_list]
 
 The isochrone is interpolated in metallicity and age, shifted by ``dm`` and reddened at
 ``Av``. For ``DR > 0`` it traces the least extincted edge of the cluster.
 See :ref:`synth_ntbk` and :ref:`paramfit_gof_ntbk` for plotting examples.
 
-The resulting CMD with the synthetic cluster plus the isochrone looks similar to the
-one below.
+The resulting CMDs, with the synthetic clusters and their isochrones, are shown below.
+The object is not calibrated, so there is no magnitude cut and no photometric
+uncertainties are added. In the middle panel, ``DR=0.5`` spreads the stars to the red
+of the isochrone.
 
 .. figure:: ../_static/synthplot.webp
-    :scale: 35%
+    :width: 100%
     :align: center
-
-
-
-
-
-
-
-
-.. _ref_generating_batch:
-
-Generating in batches
-=====================
-
-With ``batch=True``, :py:meth:`asteca.Synthetic.generate` returns a list of arrays,
-one per model. Give all varying parameters as arrays of equal length. Scalar
-values are shared across models. This example varies only the distance modulus.
-
-.. code-block:: python
-
-    batch_params = {**params, "dm": [7.5, 8.0, 8.5]}
-    synth_list = synthcl.generate(batch_params, N_stars=2000, batch=True)
-
-With `Numba`_ installed, a single compiled call generates the batch on one
-thread. This reduces Python overhead, particularly
-for small clusters. Without Numba, batching offers no speedup over a loop.
-See :ref:`own_lkl_sampler` for fitting with a custom likelihood or sampler.
-
-
 
 
 
 
 .. _synthetic_observed:
 
-Working with an observed cluster
-********************************
+Work with an observed cluster
+=============================
 
 Given an observed :py:class:`asteca.Cluster` object (here ``my_cluster``, see
 :ref:`cluster_module`), the first step is to calibrate the synthetic cluster generator
 to the observed cluster.
-This is done with the :py:meth:`asteca.Synthetic.calibrate` method.
+This is done with the :py:meth:`asteca.Synthetic.calibrate` method:
 
 .. code-block:: python
 
     synthcl.calibrate(my_cluster)
-    synth_arr = synthcl.generate(params)
+    synth_arr = synthcl.generate(params_list[0])
 
 **ASteCA** uses the observed stars loaded in ``my_cluster`` to set the faint magnitude
 limit, the target number of systems and the distribution of photometric uncertainties.
 It also builds the observed Hess diagram for :py:class:`asteca.Sampler`.
-After calibration, ``generate()`` returns up to the number of observed stars with
-complete photometry.
 
-The table shows which tasks require calling :py:meth:`asteca.Synthetic.calibrate` first.
+After calibration, each synthetic cluster contains up to as many stars as the observed
+cluster has with valid photometry, both for single clusters and for
+:ref:`batches <ref_generate_batch>`. The ``N_stars`` argument is ignored, and a
+warning is shown if it is given. If a model places all its stars below the faint
+magnitude limit, the result is an empty array.
+
+In the example above, the :py:meth:`asteca.Synthetic.generate` method produces a
+synthetic cluster ``synth_arr`` that is statistically comparable to the observed one,
+using the parameters stored in the ``params_list[0]`` dictionary.
+
+The figure below shows three examples, each generated after calibrating the ``synthcl``
+object with the ``my_cluster`` object of a real open cluster (members taken from the
+`UCC <https://ucc.ar>`__). The parameters are the posterior medians fitted
+with :py:class:`asteca.Sampler`:
 
 .. list-table::
     :header-rows: 1
 
-    * - Task
-      - Method or class
-      - Requires calibration?
-    * - Generate synthetic clusters
-      - :ref:`generate() <ref_generating>`
-      - No
-    * - Obtain an isochrone for plotting
-      - :ref:`get_isochrone() <ref_generating>`
-      - No
-    * - Fit fundamental parameters
-      - :ref:`Sampler <synthetic_fit>`
-      - Yes
-    * - Compare observed and synthetic color–magnitude diagrams (CMDs)
-      - :ref:`cmd_overlap() <synthetic_overlap>`
-      - Yes
-    * - Estimate stellar and cluster properties
-      - :ref:`cluster_properties() <post_process_parameters>`
-      - Yes
+    * - Cluster
+      - :math:`[\mathrm{Fe/H}]`
+      - ``loga``
+      - ``dm``
+      - ``Av``
+      - ``DR``
+    * - NGC 2243
+      - -0.426
+      - 9.526
+      - 13.063
+      - 0.215
+      - 0.0
+    * - Collinder 261
+      - -0.193
+      - 9.801
+      - 12.133
+      - 0.548
+      - 1.197
+    * - NGC 2682
+      - 0.029
+      - 9.562
+      - 9.669
+      - 0.087
+      - 0.0
+
+Each synthetic cluster (blue) has the same number of stars as the observed cluster
+(grey), the same faint limit and the observed uncertainties.
+The orange line is the isochrone; for Collinder 261 (``DR=1.197``) it marks the least
+extincted edge of the cluster. The stars bluer
+than the turnoff of NGC 2682 are blue stragglers, which are not part of the synthetic
+model (see :ref:`bss_identification`).
+
+.. figure:: ../_static/synth_observed.webp
+    :width: 100%
+    :align: center
+
+
+
+
+
+.. _ref_generate_batch:
+
+Generate in batches
+===================
+
+If any parameter is a one-dimensional array or sequence,
+:py:meth:`asteca.Synthetic.generate` returns a list of arrays, one per model.
+For example, ``{"dm": 8.0}`` produces a single array, while ``{"dm": [8.0]}``
+produces a list containing that array.
+
+You can vary any combination of parameters. Values at the same index define
+one model, so all varying parameters must have the same length. Scalars and
+one-element arrays or sequences are shared across models.
+
+The three clusters of the :ref:`ref_generate_synth` section can thus be generated with a
+single call:
+
+.. code-block:: python
+
+    batch_params = {
+        "met": [0.0152, 0.0152, 0.025],
+        "loga": [7.5, 8.5, 9.5],
+        "dm": [8.0, 9.0, 10.0],
+        "Av": [0.1, 0.5, 1.0],
+        "DR": [0.0, 0.5, 0.0],
+    }
+    synth_list = synthcl.generate(batch_params, N_stars=1000)
+
+Each array in ``synth_list`` is identical to the corresponding array in
+``synth_arrs``, so both approaches produce the CMDs shown in the figure above.
+Batch generation works the same way after :ref:`calibration <synthetic_observed>`,
+with the number of stars then set by the observed cluster.
+
+``N_stars`` must be a single integer shared by all models in the batch; a list or
+array raises a ``TypeError``. To generate clusters with different numbers of stars,
+call ``generate()`` once per mode (see :ref:`ref_basic_generation`).
+
+
+.. important::
+
+  With `Numba`_ installed, a single compiled call generates the batch on one thread.
+  This reduces Python overhead, particularly for small clusters. **Without Numba,
+  batching offers no speedup over a loop.**
+
 
 
 
@@ -254,139 +315,162 @@ The table shows which tasks require calling :py:meth:`asteca.Synthetic.calibrate
 
 .. _synthetic_fit:
 
-Fitting fundamental parameters
-==============================
+Fit fundamental parameters
+**************************
 
-If you already have parameter estimates, you can go directly to
-:ref:`synthetic_overlap` or :ref:`post_process_parameters`. Otherwise, pass the
-calibrated object and the priors for the parameters you want to fit to
-:py:class:`asteca.Sampler`. For example, the following uniform priors fit four
+To estimate an observed cluster's fundamental parameter, pass the calibrated
+``synthcl`` object along with a dictionary of priors for the parameters you want to fit
+to :py:class:`asteca.Sampler`. For example, the following uniform priors fit four
 parameters and leave the others at their ``synthcl.def_params`` values.
 
 .. code-block:: python
 
+    # Fit four parameters with uniform priors
     priors = {
         "met": (0.01, 0.02),
         "loga": (7.0, 9.5),
         "dm": (8.0, 10.5),
         "Av": (0.0, 2.0),
     }
+
+    # Instantiate the sampler with the synthetic cluster generator and the priors
     sampler = asteca.Sampler(synthcl, priors)
+
+    # Run the sampler and get the summary of the posterior samples
     sampler.run()
     summ = sampler.summary()
-    model, model_std = summ["median"], summ["std"]
 
-Choose priors appropriate for your cluster and grid. Create a new sampler after
-calibrating the object or changing the differential reddening model.
-See :ref:`sampler_module` and :ref:`paramfit_sampler_ntbk` for details.
+See the :ref:`sampler_module` guide and the :ref:`paramfit_sampler_ntbk` notebook for
+details.
 
-
-
-
-.. _synthetic_overlap:
-
-Goodness of fit
-===============
-
-The sampler reports the CMD overlap statistic and its estimated scatter at
-the posterior medians in ``summ["D"]`` and ``summ["D_std"]``. To evaluate any
-other parameter set, call :py:meth:`asteca.Synthetic.cmd_overlap` directly.
-For example, compare the observed CMD with the highest-likelihood solution.
-
-.. code-block:: python
-
-    D, D_std = synthcl.cmd_overlap(summ["best_params"])
-
-The method generates the synthetic cluster internally and compares magnitude
-and first color. It requires at least ten stars in each CMD, using the same
-observed selection as calibration. Values near zero indicate close agreement,
-and negative values can occur through sampling fluctuations. See
-:ref:`cmd_overlap` for the definition and interpretation of ``D`` and ``D_std``.
 
 
 .. _post_process_parameters:
 
-Estimating stellar and cluster properties
-*****************************************
+Estimate stellar and cluster properties
+=======================================
 
-On a calibrated object, :py:meth:`asteca.Synthetic.cluster_properties` takes a
-dictionary of fundamental parameters and another of their standard deviations.
-Use the ``model`` and ``model_std`` dictionaries from :ref:`synthetic_fit` or estimates
-from another source. Parameters absent from ``model`` take their default values.
-Those absent from ``model_std`` are held fixed.
+Given a fitted :py:class:`asteca.Sampler` object, you can estimate stellar and cluster
+properties via the
+:py:meth:`Synthetic.derive_properties()<asteca.Synthetic.derive_properties>` method.
+This method derives properties from the estimated fundamental parameters for the
+observed cluster. After a fit (see :ref:`synthetic_fit`), pass the ``sampler`` object:
 
 .. code-block:: python
 
-    props = synthcl.cluster_properties(model, model_std)
+    # Given a fitted sampler, derive stellar and cluster properties
+    props = synthcl.derive_properties(sampler)
+
+    # Unpack the stellar and cluster properties
     stellar_data = props["stars"]
     cluster_data = props["cluster"]
 
-The method draws ``N_models`` sets of parameters (200 by default), generates a
-synthetic cluster for each and discards empty clusters. See :ref:`post_process_ntbk`
-for a worked example.
+For estimates from another source (e.g. the literature), pass a dictionary of
+fundamental parameters and another of their standard deviations. Parameters absent
+from ``model`` take their default values, and those absent from ``model_std`` are held
+fixed:
+
+.. code-block:: python
+
+    # Estimate properties from a literature model
+    model = {"loga": 8.5, "dm": 10.2, "Av": 0.6}
+    model_std = {"loga": 0.1, "dm": 0.1, "Av": 0.05}
+    props = synthcl.derive_properties(model, model_std)
+
+In both cases the method generates ``N_models`` synthetic clusters and uses them to
+estimate stellar and cluster properties. All the synthetic clusters share the random
+values set by :py:meth:`calibrate() <asteca.Synthetic.calibrate>`, so the spread of
+the properties reflects the uncertainty in the fundamental parameters, not that of the
+random realization. If no parameter varies (``model_std`` empty or all zeros, e.g. for
+a literature model without uncertainties) the synthetic clusters would be identical:
+a single one is generated, with a warning, and no uncertainties are estimated. The result is a dictionary with two entries 
+(``props``) as shown above:
+
+- ``props["stars"]`` contains arrays of stellar properties for each observed star
+  (see :ref:`stellar_data`)
+- ``props["cluster"]`` contains arrays of cluster properties (see :ref:`cluster_data`)
+
+See :ref:`post_process_ntbk` for a worked example.
 
 .. important::
 
-    Each parameter is drawn independently from a normal distribution truncated
-    to its valid range. When you supply posterior medians and standard deviations,
-    this approximation discards posterior correlations, including those between
-    ``Av`` and ``DR``, and does not enforce any narrower prior limits.
-    Use the same calibration, fixed parameters and ``DR_distribution`` as in the fit.
+    With a ``sampler`` object the sets are drawn from its posterior samples, and the
+    calibration and ``DR_distribution`` must be those of the fit. With dictionaries each
+    parameter is drawn independently from a normal distribution truncated to its valid
+    range. Do not pass the posterior medians and standard deviations this way: this
+    discards the posterior correlations (e.g. between ``Av`` and ``DR``) and any narrower
+    prior limits, so many of the sampled models do not fit the cluster.
+
+
 
 
 .. _stellar_data:
 
 Stellar properties
-==================
+------------------
 
-The arrays in ``props["stars"]`` follow the original observed rows. Stars with
-incomplete photometry receive ``NaN`` for masses and probabilities. If supplied,
-``star_id`` contains the original identifiers.
+The arrays in the ``props["stars"]`` dictionary follow the original rows of observed
+stars. These arrays are:
 
-* ``mass_single`` is the mass of a single star or the primary of a binary.
-  ``mass_binar`` is the secondary mass, or ``NaN`` if the star is never matched
-  to a binary. For each observed star, **ASteCA** finds the closest synthetic
-  system in each retained model, scaling each photometric dimension by its
-  representative uncertainty.
-* ``mass_bss`` estimates the mass assuming the star is a blue straggler star
-  (BSS). It uses a separate set of young isochrone realizations whose size
-  is independent of ``N_models``. See :ref:`bss_identification`.
-* Each mass is reported as a median in :math:`M_\odot` with its standard
-  deviation in the corresponding ``_std`` array, e.g. ``mass_single_std``.
+* ``star_id``: identifiers of the observed stars, if supplied.
+* ``mass_single``: mass of a single star or the primary of a binary.
+* ``mass_binar``: secondary mass (``NaN`` if the star is never matched
+  to a binary).
+* ``mass_bss``: mass estimate assuming that the star is a blue straggler star.
+  See :ref:`bss_identification`.
 * ``single_prob``, ``binar_prob`` and ``bss_prob`` are the fractions of retained
   models that classify the star as single, binary or BSS. They sum to one for
-  each star with complete photometry. A star in a model's BSS region is classified
-  as a BSS. Otherwise, its closest synthetic system determines its class.
+  each star.
 
-To estimate BSS masses, pass ``isochs_young_path`` to ``cluster_properties()``.
-Without it, ``mass_bss`` and ``mass_bss_std`` are ``NaN``, but the BSS probabilities
-and counts are still available.
+Each mass is reported as a median in :math:`M_\odot` with its standard deviation in the
+corresponding ``_std`` array, e.g. ``mass_single_std``.
+Stars with incomplete photometry receive ``NaN`` for masses and probabilities.
+
+The figure below shows these properties for the members of NGC 2682. The parameters were
+fixed at the posterior medians listed in :ref:`synthetic_observed`. Each star is
+assigned its most probable class, and the circle sizes are proportional to its mass:
+``mass_single`` for single systems, ``mass_single + mass_binar`` for binary systems, and
+``mass_bss`` for BSSs.
+
+.. figure:: ../_static/stellar_props.webp
+    :width: 60%
+    :align: center
+
 
 
 .. _cluster_data:
 
 Cluster properties
-==================
+------------------
 
-By default, each entry in ``props["cluster"]`` contains the median, 16th and
-84th percentiles, in that order, across the retained models. Pass
-``return_arrays=True`` to obtain the individual model values for these entries.
-The stellar output is unchanged.
+By default, each entry in the ``props["cluster"]`` dictionary contains the median, 16th
+and 84th percentiles, in that order, across the retained models.
 
-* ``binar_fr`` and ``N_bss`` give the :ref:`binary fraction and number of BSSs
-  <cluster_bfr_bss>` among the observed stars with complete photometry.
-  Percentiles of ``N_bss`` use the nearest sampled counts.
-* ``M_obs`` and ``M_phot`` estimate the masses of observable and unobserved
-  systems, respectively. Their sum for each model is the present-day mass
-  ``M_actual``.
-* ``M_init`` is the initial mass. The masses lost through stellar evolution
-  and dynamical effects are ``M_evol`` and ``M_dyn``. All :ref:`cluster masses
-  <cluster_mass>` are in :math:`M_\odot`.
+* ``binar_fr`` and ``N_bss``: the :ref:`binary fraction and number of BSSs
+  <cluster_bfr_bss>` for the observed cluster.
+* ``M_obs`` and ``M_phot``: total masses of the observable and unobserved
+  systems, respectively.
+* ``M_evol`` and ``M_dyn``: masses lost through stellar evolution
+  and dynamical effects are . 
+* ``M_actual``: present-day mass of the cluster (equals ``M_obs + M_phot``).
+* ``M_init``: total initial mass (equals ``M_actual + M_evol + M_dyn``).
 
-The last three masses require the ambient density ``rho_amb`` in
-:math:`M_\odot\,\mathrm{pc}^{-3}`. If omitted, **ASteCA** estimates it from
-the cluster center ``radec_c`` or the median sky coordinates of the observed
-stars. Without a density or coordinates, these three masses are ``NaN``.
+All :ref:`cluster masses <cluster_mass>` are in :math:`M_\odot`.
+
+The figure below shows the mass budget of NGC 2682, from the same fixed parameters
+used in :ref:`stellar_data` and the median coordinates of its members
+(``radec_c=(132.848, 11.817)``), required to estimate the ambient density. The
+actual mass :math:`M_a` holds about 17% of the initial mass :math:`M_i`, and the
+observed members only about 10%: most of the initial mass was lost, more of it
+through dynamical effects than through stellar evolution.
+
+.. figure:: ../_static/cluster_masses.webp
+    :width: 100%
+    :align: center
+
+
+
+
 
 
 .. _synthetic_models:
@@ -400,9 +484,12 @@ Astrophysical models
 Isochrone models
 ================
 
-The ``isochs_model`` argument (see :ref:`ref_creating`) selects the isochrone service
-that produced the files. Currently, **ASteCA** supports three services. They differ in
-how they store metallicity and age:
+Theoretical isochrones contain the luminosity and temperature of stars of different
+masses at a given age and metallicity.
+
+The ``isochs_model`` argument (see :ref:`ref_create_synth`) selects the isochrone
+service that produced the files. Currently, **ASteCA** supports three services. They
+differ in how they store metallicity and age:
 
 - `PARSEC <http://stev.oapd.inaf.it/cgi-bin/cmd_3.7>`_ can store multiple
   metallicities and ages per file
@@ -421,6 +508,11 @@ system. The largest differences occur at the low-mass end.
 
 Initial mass function
 =====================
+
+An initial mass function (IMF) describes the distribution of stellar masses at birth.
+These are used to draw the masses of single stars and the primary stars of binaries.
+The secondary masses are drawn from a mass-ratio distribution (see
+:ref:`mass_ratio_distribution`).
 
 The ``IMF_name`` argument selects the `initial mass function`_ (IMF) from which
 stellar masses are drawn. The options are ``salpeter_1955`` (`Salpeter (1955)`_),
@@ -544,7 +636,7 @@ in the selected filters. The ``ext_law`` argument selects one of two laws.
 - ``CCMO`` (default) uses the model by `Cardelli, Clayton & Mathis (1989)`_ with
   updated near-UV coefficients from `O'Donnell (1994)`_. The implementation was
   adapted from an `IDL Astronomy User's Library`_ script. It requires the
-  :ref:`effective wavelengths <ref_creating>` of the filters.
+  :ref:`effective wavelengths <ref_create_synth>` of the filters.
 - ``GAIADR3`` uses the color-dependent main-sequence coefficients from
   `Gaia's (E)DR3`_ for :math:`G` and :math:`G_{\rm BP}-G_{\rm RP}`.
   It requires no effective wavelengths and supports only this one color.
@@ -736,7 +828,7 @@ isochrone at :math:`A_V` and spreads redwards from there up to the maximum
 Blue straggler identification
 =============================
 
-For each retained model, :py:meth:`asteca.Synthetic.cluster_properties`
+For each retained model, :py:meth:`asteca.Synthetic.derive_properties`
 identifies blue straggler candidates in the CMD selected by ``color_idx``.
 A star must be brighter than the turn-off magnitude and bluer than the
 color limit shown below.
@@ -771,15 +863,20 @@ turn-off points in ``synthcl.turn_off_points``.
 **Blue straggler masses**
 
 The synthetic clusters do not include a BSS population. To estimate
-``mass_bss``, supply a file or directory of young isochrones with
-:math:`\log_{10}(t/\mathrm{yr}) \leq 7` via ``isochs_young_path``. Use the same
-service and photometric system as for the main grid. **ASteCA** caches the
-young isochrones for subsequent calls with the same path.
+``mass_bss``, **ASteCA** uses the isochrones of the main grid with
+:math:`\log_{10}(t/\mathrm{yr}) \leq 7`. If the main grid does not contain these ages,
+supply a file or directory of young isochrones via ``isochs_young_path``. Use the same
+service and photometric system as for the main grid. If given, these isochrones are
+used instead of the main ones, even if the latter contain
+:math:`\log_{10}(t/\mathrm{yr}) \leq 7`. **ASteCA** caches them for subsequent calls
+with the same path.
 
-For each young isochrone, the method samples ``Av``, ``Rv`` and ``dm`` separately
-from the cluster models and sets ``DR=0``. It finds the nearest point to each
-observed star using the magnitude and first color, even if the second color
-was used for BSS identification.
+Each retained model is assigned one young isochrone, which is
+moved to the model's ``dm``, ``Av`` and ``Rv`` with ``DR=0``: the one with the
+metallicity closest to the model's ``met``, cycling through the young ages. The method finds its nearest
+point to each observed star using the magnitude and first color, even if the second
+color was used for BSS identification. If there are fewer models than young ages,
+the models are repeated so that all the ages are used.
 
 
 .. _cluster_bfr_bss:
@@ -802,9 +899,9 @@ identities need not hold for the medians returned by default.
 .. important::
 
     The inferred binary fraction depends strongly on the assumed
-    :ref:`multiplicity_fraction`. When ``bf_min`` and ``bf_amp`` are fixed, as
-    in the :ref:`fitting example <synthetic_fit>`, ``binar_fr`` largely reflects
-    that assumption and provides little independent information.
+    :ref:`multiplicity_fraction`. When ``bf_min`` and ``bf_amp`` are fixed
+    ``binar_fr`` largely reflects that assumption and provides little independent
+    information.
 
 
 .. _cluster_mass:
@@ -812,7 +909,7 @@ identities need not hold for the medians returned by default.
 Cluster mass estimation
 =======================
 
-For each retained model, :py:meth:`asteca.Synthetic.cluster_properties` estimates
+For each retained model, :py:meth:`asteca.Synthetic.derive_properties` estimates
 the present-day mass from the simulated population. It then uses the age,
 metallicity and ambient density to estimate the initial mass and the losses
 due to stellar evolution and dissolution. You can change the Galactic potential
@@ -909,7 +1006,7 @@ tidal field of the Galaxy.
    <summary><i>Derivation of the initial mass and mass losses</i></summary>
 
 The :math:`M_{obs}` and :math:`M_{phot}` values are obtained directly from the
-synthetic clusters generated by :py:meth:`asteca.Synthetic.cluster_properties`. The
+synthetic clusters generated by :py:meth:`asteca.Synthetic.derive_properties`. The
 :math:`M_{a}` value is then obtained via Eq. :eq:`eq_Mia`.
 
 Following `Lamers et al. (2005)

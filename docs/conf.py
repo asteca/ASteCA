@@ -78,7 +78,7 @@ autosummary_context = {
 
 
 # autodoc shows the signatures of '@overload' stubs instead of the implementation's
-# (e.g. three for 'Synthetic.generate'). Hide asteca's stubs from autodoc so each
+# (e.g. for 'Synthetic.generate'). Hide asteca's stubs from autodoc so each
 # method shows its single implementation signature; type checkers still see them.
 _analyze = ModuleAnalyzer.analyze
 
