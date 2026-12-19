@@ -4,7 +4,6 @@ so that the figures follow the code"""
 
 import matplotlib.pyplot as plt
 import numpy as np
-
 from asteca.modules.synthetic import imfs
 from asteca.modules.synthetic import precompute as pre
 
@@ -54,8 +53,20 @@ def bar_hist(ax, q, N_bins, color, ls, label):
 def qmass_plot(rng, N_m=50000):
     _fig, (ax1, ax2) = plt.subplots(2, 1, sharex=True, figsize=(8, 6))
 
+    # Primary masses from the Chabrier et al. (2014) IMF (the default of ASteCA)
+    m1 = imfs.imf_inverse_cdf("chabrier_2014")(rng.uniform(0.0, 1.0, N_m))
     bar_hist(
-        ax1,
+        ax1, mass_ratios("D&K", rng, m1=m1), 10, "k", "--", "Duchene & Kraus (2013)"
+    )
+    bar_hist(
+        ax1, mass_ratios("raghavan", rng, N=N_m), 20, "green", "--", "Raghavan (2010)"
+    )
+    ax1.set_ylim(0, 0.26)
+    ax1.set_ylabel(r"$f(q)$")
+    ax1.legend()
+
+    bar_hist(
+        ax2,
         mass_ratios("fisher_stepped", rng, N=N_m),
         10,
         "red",
@@ -63,28 +74,16 @@ def qmass_plot(rng, N_m=50000):
         "Fisher (2005; stepped)",
     )
     bar_hist(
-        ax1,
+        ax2,
         mass_ratios("fisher_peaked", rng, N=N_m),
         10,
         "blue",
         "-.",
         "Fisher (2005; peaked)",
     )
-    ax1.set_ylim(0, 0.26)
-    ax1.set_ylabel(r"$Frequency;\;f(q)$")
-    ax1.legend()
-
-    bar_hist(
-        ax2, mass_ratios("raghavan", rng, N=N_m), 20, "green", "--", "Raghavan (2010)"
-    )
-    # Primary masses from the Chabrier et al. (2014) IMF (the default of ASteCA)
-    m1 = imfs.imf_inverse_cdf("chabrier_2014")(rng.uniform(0.0, 1.0, N_m))
-    bar_hist(
-        ax2, mass_ratios("D&K", rng, m1=m1), 10, "k", "--", "Duchene & Kraus (2013)"
-    )
     ax2.set_ylim(0, 0.26)
     ax2.set_xlabel(r"$q=m_2/m_1$")
-    ax2.set_ylabel(r"$Frequency;\;f(q)$")
+    ax2.set_ylabel(r"$f(q)$")
     ax2.legend()
 
     plt.savefig("../qdist_mass.webp", dpi=300, bbox_inches="tight")
@@ -102,7 +101,7 @@ def qunif_plot(rng, N_m=50000):
         bar_hist(ax, q, 10, color, ls, rf"$\gamma=${gamma:.2f}")
     ax.set_ylim(0, 0.29)
     ax.set_xlabel(r"$q=m_2/m_1$")
-    ax.set_ylabel(r"$Frequency;\;f(q)$")
+    ax.set_ylabel(r"$f(q)$")
     ax.legend()
     plt.savefig("../qdist_unif.webp", dpi=300, bbox_inches="tight")
     plt.close()

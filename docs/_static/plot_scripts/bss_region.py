@@ -1,8 +1,8 @@
 import matplotlib.pyplot as plt
 import numpy as np
+from asteca.modules.synthetic import stellar_stats as ssf
 
 import asteca
-from asteca.modules.synthetic import stellar_stats as ssf
 
 # Color shift applied to the turn-off point, same value used by
 # ssf.bss_probabilities()
@@ -71,8 +71,8 @@ def mplot(isoch_mag, isoch_col, to_col, to_mag, bss_col):
     )
 
     ax.legend(loc="lower left")
-    ax.set_xlabel("$G_{BP}-G_{RP}$")
-    ax.set_ylabel("$G$")
+    ax.set_xlabel("$Color$")
+    ax.set_ylabel("$Magnitude$")
     ax.set_xlim(-0.5, 1.2)
     ax.set_ylim(15, 4)
 
