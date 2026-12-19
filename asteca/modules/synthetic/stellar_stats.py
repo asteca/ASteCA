@@ -111,6 +111,7 @@ def per_star_properties(
     models: list[dict[str, float]],
     ext_law: str,
     ext_coefs: np.ndarray,
+    dr_frac: np.ndarray,
 ) -> tuple[dict, np.ndarray, np.ndarray, np.ndarray]:
     """Per-star masses and probabilities of the observed stars, used by
     :py:meth:`asteca.Synthetic.derive_properties`
@@ -139,6 +140,9 @@ def per_star_properties(
     :type ext_law: str
     :param ext_coefs: Extinction coefficients
     :type ext_coefs: np.ndarray
+    :param dr_frac: Fractions of the differential reddening, used for the BSS
+        masses (see :py:func:`bss_masses`)
+    :type dr_frac: np.ndarray
 
     :return: Dictionary of per-star arrays, the masks of the observed stars
         classified as binary systems (matched to a binary system and outside of its
@@ -183,6 +187,7 @@ def per_star_properties(
             ext_law,
             ext_coefs,
             *isochs_young,
+            dr_frac,
         )
     else:
         warn(
@@ -426,17 +431,23 @@ def bss_masses(
     mets_young: np.ndarray,
     isochs_young: np.ndarray,
     mass_idx: int,
+    dr_frac: np.ndarray,
+    min_real_dr: int = 100,
 ) -> tuple[np.ndarray, np.ndarray]:
     """
     Identify the masses of blue straggler stars (BSS) by finding the closest
     point on every young isochrone/model realization.
 
-    Each realization is a young isochrone moved to the ``dm, Av, Rv`` of a model. The
+    Each realization is a young isochrone moved to the ``dm, Rv`` of a model and to
+    the absorption ``Av + f_k * DR``, where ``f_k`` is the k-th fraction in
+    ``dr_frac``. The extinction of each BSS is unknown, so this marginalizes over the
+    differential reddening model: the STDDEV of the masses includes its spread. The
     models are assigned one isochrone each: the one with the metallicity closest to
     that of the model, cycling through the ages (or the models are cycled, if there
     are fewer models than ages). This gives the same masses as combining all the
     models with all the ages, at a fraction of the cost: the scatter depends on the
-    number of models.
+    number of models. With ``DR > 0`` there are at least ``min_real_dr``
+    realizations.
 
     :param cluster_mag: Photometric magnitudes of the stars in the cluster.
     :type cluster_mag: np.ndarray
@@ -457,16 +468,19 @@ def bss_masses(
     :type isochs_young: np.ndarray
     :param mass_idx: Index of the initial mass in the data dimensions
     :type mass_idx: int
+    :param dr_frac: Fractions ``f`` (in ``[0, 1]``) of the differential reddening,
+        drawn from the ``DR_distribution`` model, one per realization (cycled if
+        there are fewer)
+    :type dr_frac: np.ndarray
+    :param min_real_dr: Minimum number of realizations if any model has ``DR > 0``
+        (e.g.: fixed parameters, a single model), so that enough fractions of the
+        differential reddening are used
+    :type min_real_dr: int
 
     :return: Median and STDDEVS of BSS mass estimated for each observed star.
     :rtype: tuple[np.ndarray, np.ndarray]
     """
     from . import generate as gen
-
-    # Dummy values
-    dr_frac = np.array([])
-    # Set DR=0 to avoid disrupting the isochrone.
-    dr = 0.0
 
     # Index of the metallicity closest to that of each model
     mets = np.array([model["met"] for model in models])
@@ -481,7 +495,11 @@ def bss_masses(
     # One column per isochrone/model realization, valid stars only.
     masses = []
 
-    for i in range(max(N_models, N_ages)):
+    N_real = max(N_models, N_ages)
+    if any(model["DR"] > 0 for model in models):
+        N_real = max(N_real, min_real_dr)
+
+    for i in range(N_real):
         model = models[i % N_models]
         isoch = isochs_young[met_idx[i % N_models], i % N_ages]
         # Move theoretical isochrone.
@@ -493,12 +511,14 @@ def bss_masses(
         # Only the magnitude and first color are present in the
         # (magnitude, color, initial mass) array: drop the coefficients of
         # a second color, which would otherwise be applied to the mass row
+        # A single absorption per realization (DR=0 in apply_extinction), so that
+        # the isochrone is shifted, not scattered
         isoch = gen.apply_extinction(
             ext_law,
             ext_coefs[:2],
-            dr_frac,
-            model["Av"],
-            dr,
+            np.array([]),
+            model["Av"] + dr_frac[i % dr_frac.size] * model["DR"],
+            0.0,
             model["Rv"],
             isoch_moved,
         )

@@ -821,7 +821,8 @@ class Synthetic:
           binary systems were generated
         - Mass assuming the star is a blue straggler (``mass_bss``), from the
           isochrones with ``log(age)<=7`` and the metallicity closest to that of each
-          synthetic cluster
+          synthetic cluster, with absorptions drawn from its differential reddening
+          model (``Av + f * DR``)
         - Probabilities of being a single system, a binary system, or a blue
           straggler (``single_prob, binar_prob, bss_prob``; these add up to ``1``):
           the fractions of the synthetic clusters that classify the star as each.
@@ -1080,6 +1081,7 @@ class Synthetic:
             models,
             self.ext_law,
             self._engine.ext_coefs,
+            self._engine.rand_floats["dr_frac"][self.DR_distribution],
         )
         # Add ID column if it exists
         if obs.star_id is not None:
