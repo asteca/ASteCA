@@ -18,7 +18,9 @@ MODE_GAP = 0.4
 # bimodal posteriors whose median falls on the shoulder of a peak, missed by
 # MODE_GAP. The basin mass ignores small bumps on the flank or tail of a peak, and the
 # limits are strict enough that unimodal posteriors (symmetric, skewed, heavy-tailed or
-# flat), sampled with a few hundred weighted points, are rarely flagged
+# flat), sampled with a few hundred weighted points, are rarely flagged. The warning
+# is about the joint posterior: it gives the values of all the parameters in the two
+# solutions (see warn_mode_gaps())
 MODE_VALLEY = 0.5
 MODE_MINOR_MASS = 0.2
 # summary() warns about the parameters with more than this fraction of the posterior
@@ -37,8 +39,8 @@ def weighted_stats(
 ) -> dict[str, np.ndarray]:
     """Weighted median, mean, main mode, STDDEV, and 16th and 84th percentiles of
     each column of ``x``, the density at the median relative to that at the mode
-    (``gap``), and the mass and location of the second mode (``split, split_at``, see
-    :py:func:`second_mode`).
+    (``gap``), and the mass, limits and valley depth of the second mode (``split,
+    split_lo, split_hi, split_depth``, see :py:func:`second_mode`).
 
     :param x: Samples, shape ``(N, n_cols)``
     :type x: np.ndarray
@@ -48,7 +50,8 @@ def weighted_stats(
     :type bounds: np.ndarray
 
     :return: Dictionary with the keys ``median, mean, mode, std, p16, p84, gap,
-        split, split_at``, each an array with one value per column
+        split, split_lo, split_hi, split_depth``, each an array with one value per
+        column
     :rtype: dict[str, np.ndarray]
     """
     w_sum = np.sum(weights)
@@ -59,7 +62,8 @@ def weighted_stats(
     )
     n_cols = x.shape[1]
     mode, gap = np.array(p50, dtype=float), np.ones(n_cols)
-    split, split_at = np.zeros(n_cols), np.full(n_cols, np.nan)
+    split = np.zeros(n_cols)
+    split_lo, split_hi, split_depth = np.full((3, n_cols), np.nan)
     for j, (lo, hi) in enumerate(bounds):
         kde = weighted_kde(x[:, j], weights, lo, hi)
         if kde is None:  # no spread: the mode is the median
@@ -67,7 +71,7 @@ def weighted_stats(
         grid, dens = kde
         mode[j] = grid[np.argmax(dens)]
         gap[j] = np.interp(p50[j], grid, dens) / dens.max()
-        split[j], split_at[j] = second_mode(grid, dens)
+        split[j], _, split_lo[j], split_hi[j], split_depth[j] = second_mode(grid, dens)
     return {
         "median": p50,
         "mean": mean,
@@ -77,13 +81,18 @@ def weighted_stats(
         "p84": p84,
         "gap": gap,
         "split": split,
-        "split_at": split_at,
+        "split_lo": split_lo,
+        "split_hi": split_hi,
+        "split_depth": split_depth,
     }
 
 
-def second_mode(grid: np.ndarray, dens: np.ndarray) -> tuple[float, float]:
-    """Mass and location of the largest secondary peak of a density that is
-    separated from a higher peak by a valley below ``MODE_VALLEY`` times its height.
+def second_mode(
+    grid: np.ndarray, dens: np.ndarray
+) -> tuple[float, float, float, float, float]:
+    """Mass, location, limits and valley depth of the largest secondary peak of a
+    density that is separated from a higher peak by a valley below ``MODE_VALLEY``
+    times its height.
 
     The peaks are found on the density padded with zeros, so that a posterior that
     piles up against a limit where it is reflected (see :py:func:`weighted_kde`) has
@@ -98,20 +107,23 @@ def second_mode(grid: np.ndarray, dens: np.ndarray) -> tuple[float, float]:
     :param dens: Density (not normalized)
     :type dens: np.ndarray
 
-    :return: Fraction of the mass in the basin of the largest such secondary peak and
-        its location, or ``(0, nan)`` if there is none
-    :rtype: tuple[float, float]
+    :return: Fraction of the mass in the basin of the largest such secondary peak,
+        its location, the limits of its basin (its two lowest points, ``-inf`` or
+        ``inf`` at the ends of the grid), and its base level relative to its height
+        (smaller: deeper valley), or ``(0, nan, nan, nan, nan)`` if there is none
+    :rtype: tuple[float, float, float, float, float]
     """
     from scipy.signal import find_peaks
 
+    none = (0.0, np.nan, np.nan, np.nan, np.nan)
     total = float(np.sum(dens))
     padded = np.concatenate([[0.0], dens, [0.0]])
     idx, props = find_peaks(padded, prominence=0.0)
     if len(idx) < 2 or total <= 0:
-        return 0.0, np.nan
+        return none
     cum = np.concatenate([[0.0], np.cumsum(dens)])
     main = idx[np.argmax(padded[idx])]
-    mass, at = 0.0, np.nan
+    best = none
     for i, prom, lb, rb in zip(
         idx, props["prominences"], props["left_bases"], props["right_bases"]
     ):
@@ -120,9 +132,11 @@ def second_mode(grid: np.ndarray, dens: np.ndarray) -> tuple[float, float]:
             continue
         # Density strictly between the bases (padded indices lb, rb)
         m = float(cum[rb - 1] - cum[lb]) / total
-        if m > mass:
-            mass, at = m, float(grid[i - 1])
-    return mass, at
+        if m > best[0]:
+            lo = float(grid[lb - 1]) if lb > 0 else -np.inf
+            hi = float(grid[rb - 1]) if rb <= len(dens) else np.inf
+            best = (m, float(grid[i - 1]), lo, hi, float((height - prom) / height))
+    return best
 
 
 def edge_fractions(
@@ -204,42 +218,70 @@ def warn_edges(
 
 def warn_mode_gaps(
     names: list[str],
-    gap: np.ndarray,
-    split: np.ndarray,
-    split_at: np.ndarray,
+    samples: np.ndarray,
+    weights: np.ndarray,
+    stats: dict[str, np.ndarray],
     median: dict[str, float],
     mode: dict[str, float],
 ) -> None:
-    """Warn (once per parameter) about the parameters with a second mode that holds
-    more than ``MODE_MINOR_MASS`` of the posterior (see :py:func:`second_mode`), or
-    whose density at the median is below ``MODE_GAP`` times that at the main mode
-    (median between separate modes, or far from the main one).
+    """Warn about a multimodal posterior.
+
+    If any parameter has a second mode that holds more than ``MODE_MINOR_MASS`` of
+    the posterior (see :py:func:`second_mode`), a single warning gives the weight and
+    the median of every parameter of the two solutions. The modes are joint: a
+    parameter can take different values in each one although its own 1D posterior
+    has no separate second mode (e.g. the tail of the main mode fills the valley). The
+    samples are split by the flagged parameter with the deepest valley: those within
+    the basin of its second mode form the second solution. Otherwise, it warns (once
+    per parameter) about the parameters whose density at the median is below
+    ``MODE_GAP`` times that at the main mode (median between separate modes, or far
+    from the main one).
 
     :param names: Names of the parameters
     :type names: list[str]
-    :param gap: Density at the median relative to that at the mode, per parameter
-    :type gap: np.ndarray
-    :param split: Mass of the second mode, per parameter
-    :type split: np.ndarray
-    :param split_at: Location of the second mode, per parameter
-    :type split_at: np.ndarray
+    :param samples: Samples, shape ``(N, n_params)``
+    :type samples: np.ndarray
+    :param weights: Importance weights of the samples
+    :type weights: np.ndarray
+    :param stats: Output of :py:func:`weighted_stats` for ``samples``: the keys
+        ``gap, split, split_lo, split_hi, split_depth`` are used
+    :type stats: dict[str, np.ndarray]
     :param median: Median of each parameter
     :type median: dict[str, float]
     :param mode: Main mode of each parameter
     :type mode: dict[str, float]
     """
-    for par, g, s, s_at in zip(names, gap, split, split_at):
-        if s > MODE_MINOR_MASS:
+    flagged = np.flatnonzero(stats["split"] > MODE_MINOR_MASS)
+    if flagged.size:
+        j = flagged[np.argmin(stats["split_depth"][flagged])]
+        second = (samples[:, j] > stats["split_lo"][j]) & (
+            samples[:, j] < stats["split_hi"][j]
+        )
+        # Both solutions have samples, unless the KDE (smoothed) and the samples
+        # disagree, as with very few distinct samples
+        if second.any() and not second.all():
+            w2 = weights[second].sum() / weights.sum()
+            med1, med2 = (
+                np.percentile(
+                    samples[m], 50, axis=0, weights=weights[m], method="inverted_cdf"
+                )
+                for m in (~second, second)
+            )
+            pars = ", ".join(f"'{names[k]}'" for k in flagged)
+            vals = ", ".join(
+                f"{n} {a:.4g} / {b:.4g}" for n, a, b in zip(names, med1, med2)
+            )
             warn(
-                f"The posterior of '{par}' is multimodal: a second mode at "
-                + f"{s_at:.4g} holds {100 * s:.0f}% of it (main mode at "
-                + f"{mode[par]:.4g}, median {median[par]:.4g}). The median, mean "
-                + "and percentiles do not describe a single solution: inspect the "
-                + "posterior",
+                f"The posterior is multimodal (second mode in {pars}). Medians of "
+                + f"the two solutions ({100 * (1 - w2):.0f}% / {100 * w2:.0f}% of "
+                + f"the posterior): {vals}. The median, mean and percentiles do not "
+                + "describe a single solution: inspect the posterior",
                 # The warning points to the caller of this function
                 stacklevel=2,
             )
-        elif g < MODE_GAP:
+            return
+    for par, g in zip(names, stats["gap"]):
+        if g < MODE_GAP:
             warn(
                 f"The posterior of '{par}' is multimodal or strongly skewed: its "
                 + f"density at the median ({median[par]:.4g}) is "

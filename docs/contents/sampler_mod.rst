@@ -137,7 +137,10 @@ in general give log Bayes factors for the original Poisson model.
 
     ``summary()`` warns when it detects signs of multiple modes or strong
     skewness in the samples. Inspect the posterior before interpreting the
-    median and percentiles as a single solution. A separate warning indicates
+    median and percentiles as a single solution. If a parameter has a second
+    mode, the warning gives the weight of the two solutions and the medians of
+    all the parameters in each one. A parameter can differ between the solutions
+    even if its own histogram shows a single peak. A separate warning indicates
     when samples pile up against a prior limit or the edge of the isochrone grid.
     Limits at the lowest valid value of a parameter (e.g.: ``Av=0``) are
     not checked.

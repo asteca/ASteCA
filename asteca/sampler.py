@@ -751,13 +751,14 @@ class Sampler:
         samples, weights = self.posterior()
 
         stats = ps.weighted_stats(samples, weights, self.bounds)
-        gap, split, split_at = (stats.pop(k) for k in ("gap", "split", "split_at"))
+        mode_keys = ("gap", "split", "split_lo", "split_hi", "split_depth")
+        mode_stats = {k: stats.pop(k) for k in mode_keys}
         summ: dict[str, Any] = {
             stat: dict(zip(self.names, map(float, vals)))
             for stat, vals in stats.items()
         }
         ps.warn_mode_gaps(
-            self.names, gap, split, split_at, summ["median"], summ["mode"]
+            self.names, samples, weights, mode_stats, summ["median"], summ["mode"]
         )
         # Posterior piled up against a limit of its prior. The valid ranges of the
         # parameters (the isochrone grid for met, loga) tell which limits are checked
@@ -786,7 +787,7 @@ class Sampler:
         A_stats = ps.weighted_stats(
             A_mean[:, None], weights, np.array([[-np.inf, np.inf]])
         )
-        for k in ("gap", "split", "split_at"):
+        for k in mode_keys:
             A_stats.pop(k)
         summ["A_mean"] = {stat: float(vals[0]) for stat, vals in A_stats.items()}
 
