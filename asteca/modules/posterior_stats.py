@@ -23,6 +23,8 @@ MODE_GAP = 0.4
 # solutions (see warn_mode_gaps())
 MODE_VALLEY = 0.5
 MODE_MINOR_MASS = 0.2
+# Order of the parameters in the table of the two solutions
+TABLE_ORDER = ("met", "loga", "bf_min", "bf_amp", "dm", "Av", "DR", "Rv")
 # summary() warns about the parameters with more than this fraction of the posterior
 # within 1% of the width of the prior from one of its limits (a flat posterior gives
 # ~0.01): the posterior piles up against that limit and is truncated by it. Limits at
@@ -267,17 +269,27 @@ def warn_mode_gaps(
                 )
                 for m in (~second, second)
             )
-            pars = ", ".join(f"'{names[k]}'" for k in flagged)
-            vals = ", ".join(
-                f"{n} {a:.4g} / {b:.4g}" for n, a, b in zip(names, med1, med2)
-            )
+            # One row per parameter, in the order of TABLE_ORDER, values aligned
+            order = sorted(range(len(names)), key=lambda k: TABLE_ORDER.index(names[k]))
+            pars = ", ".join(f"'{names[k]}'" for k in order if k in flagged)
+            col1 = [f"{med1[k]: .4g}" for k in order]
+            w_name = max(len(n) for n in names) + 1
+            w_col1 = max(map(len, col1))
+            rows = [
+                f"{names[k] + ':':<{w_name}} {c1:<{w_col1}} / {med2[k]:.4g}"
+                for k, c1 in zip(order, col1)
+            ]
             warn(
                 f"The posterior is multimodal (second mode in {pars}). Medians of "
                 + f"the two solutions ({100 * (1 - w2):.0f}% / {100 * w2:.0f}% of "
-                + f"the posterior): {vals}. The median, mean and percentiles do not "
-                + "describe a single solution: inspect the posterior",
+                + "the posterior):",
                 # The warning points to the caller of this function
                 stacklevel=2,
+                lines=[
+                    *rows,
+                    "The median, mean and percentiles do not describe a single "
+                    + "solution: inspect the posterior",
+                ],
             )
             return
     for par, g in zip(names, stats["gap"]):
