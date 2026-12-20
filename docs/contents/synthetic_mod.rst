@@ -457,9 +457,7 @@ and 84th percentiles, in that order, across the retained models.
 
 All :ref:`cluster masses <cluster_mass>` are in :math:`M_\odot`.
 
-The figure below shows the mass budget of NGC 2682, from the same fixed parameters
-used in :ref:`stellar_data` and the median coordinates of its members
-(``radec_c=(132.848, 11.817)``), required to estimate the ambient density. The
+The figure below shows an example of the mass budget of an open cluster (NGC 2682). The
 actual mass :math:`M_a` holds about 17% of the initial mass :math:`M_i`, and the
 observed members only about 10%: most of the initial mass was lost, more of it
 through dynamical effects than through stellar evolution.
@@ -477,6 +475,43 @@ through dynamical effects than through stellar evolution.
 
 Astrophysical models
 ********************
+
+The models below are selected when :ref:`creating the object <ref_create_synth>` and
+apply to every synthetic cluster it generates. Unlike the :ref:`fundamental parameters
+<ref_generate_synth>`, they are not fitted.
+
+.. list-table::
+    :header-rows: 1
+
+    * - Argument
+      - Meaning
+      - Options
+      - Default
+    * - ``isochs_model``
+      - Service that produced the :ref:`isochrones <isochrone_models>`
+      - ``PARSEC``, ``MIST``, ``BASTI``
+      - Required
+    * - ``IMF_name``
+      - :ref:`Initial mass function <synthetic_imf>` of single and primary stars
+      - ``salpeter_1955``, ``kroupa_2001``, ``chabrier_2014``
+      - ``chabrier_2014``
+    * - ``gamma``
+      - :ref:`Mass-ratio distribution <mass_ratio_distribution>` of binary systems
+      - ``D&K``, ``fisher_stepped``, ``fisher_peaked``, ``raghavan``, or a float
+        ``> -1``
+      - ``D&K``
+    * - ``ext_law``
+      - :ref:`Extinction law <extinction_law>` that converts :math:`A_V` to
+        extinction in the filters
+      - ``CCMO``, ``GAIADR3``
+      - ``CCMO``
+    * - ``DR_distribution``
+      - :ref:`Distribution of the differential reddening <dr_models>` among stars
+      - ``foreground``, ``internal``
+      - ``foreground``
+
+``DR_distribution`` is the exception: it can be changed after the object is created
+(see :ref:`dr_models`).
 
 
 .. _isochrone_models:
@@ -509,29 +544,36 @@ system. The largest differences occur at the low-mass end.
 Initial mass function
 =====================
 
-An initial mass function (IMF) describes the distribution of stellar masses at birth.
+An `initial mass function`_ (IMF) describes the distribution of stellar masses at birth.
 These are used to draw the masses of single stars and the primary stars of binaries.
 The secondary masses are drawn from a mass-ratio distribution (see
 :ref:`mass_ratio_distribution`).
 
-The ``IMF_name`` argument selects the `initial mass function`_ (IMF) from which
-stellar masses are drawn. The options are ``salpeter_1955`` (`Salpeter (1955)`_),
-``kroupa_2001`` (`Kroupa (2001)`_) and the default ``chabrier_2014``
-(`Chabrier et al. (2014)`_).
+The ``IMF_name`` argument selects the IMF from which stellar masses are drawn. The
+current options are:
+
+- ``salpeter_1955`` (`Salpeter 1955`_),
+- ``kroupa_2001`` (`Kroupa 2001`_), and 
+- ``chabrier_2014`` (`Chabrier et al. 2014`_; the default)
 
 .. figure:: ../_static/IMFs.webp
     :align: center
 
-To request another IMF or report a problem loading isochrones, open an
+To request another IMF or report a problem loading isochrones, please open an
 `issue <https://github.com/asteca/ASteCA/issues/new>`_.
+
+
 
 
 Binary systems
 ==============
 
-Two choices determine the binary population. The parameters ``bf_min`` and
-``bf_amp`` set the probability that a system is binary. For those systems,
-``gamma`` controls the distribution of companion masses.
+**ASteCA** models binary systems following an equation that relates the probability of
+binarity to the stellar mass, as shown below. Two parameters in this equation determine
+the final binary population: ``bf_min`` and ``bf_amp`` which are responsible for
+setting the probability that a system is binary.
+For those systems, the fixed ``gamma`` parameter controls the distribution of companion
+masses (see :ref:`mass_ratio_distribution`).
 
 
 .. _multiplicity_fraction:
@@ -544,24 +586,28 @@ a binary system is
 
 .. math::
 
-    P_b(m_1) = \min\left(1, b_{\min} + b_{\rm amp} \frac{m_1}{1.4+m_1}\right)
+    P_b(m_1) = b_{\min} + b_{\rm amp} \frac{m_1}{1.4+m_1}
 
-Before clipping at unity, the probability rises from ``bf_min`` in the low-mass
+(clipped at unity) The probability rises from ``bf_min`` in the low-mass
 limit to ``bf_min + bf_amp`` in the high-mass limit. It reaches
 ``bf_min + bf_amp / 2`` at :math:`m_1=1.4\,M_\odot`.
 
 The defaults ``bf_min=0.09`` and ``bf_amp=0.94`` approximate the mass-dependent
-multiplicity fraction in `Offner et al. (2023)`_ (Fig. 1 and Table 1). Their
-fraction includes higher-order multiples, which **ASteCA** models as binaries.
+multiplicity fraction presented in
+`Offner et al. (2023, Fig 1 and Table 1)`_, seen as a dashed line in the figure
+below. Their fraction includes higher-order multiples, which **ASteCA** models as
+binaries.
 
 .. figure:: ../_static/binar_distr.webp
     :scale: 35%
     :align: center
 
 You can fit either or both parameters, or fix them at other values.
-For instance, ``bf_min=0.5`` and ``bf_amp=0.0`` give every system a 50%
-probability of being binary regardless
-of primary mass. See :ref:`cluster_bfr_bss` for the binary fraction inferred
+For instance, ``[bf_min=0.5, bf_amp=0.0]`` give every system a 50%
+probability of being binary regardless of primary mass, while setting ``[bf_min=0.0,
+bf_amp=0.0]`` produces only single stars.
+
+See :ref:`cluster_bfr_bss` for the binary fraction inferred
 for an observed cluster.
 
 
@@ -571,51 +617,46 @@ Mass-ratio distribution
 -----------------------
 
 For each binary system, **ASteCA** draws the ratio of secondary to primary mass,
-:math:`q=m_2/m_1 \leq 1`, from the distribution selected by ``gamma``. Like the
-IMF, this distribution is fixed when creating the object. For a power law,
+:math:`q=m_2/m_1 \leq 1`, from the distribution shown below which depends on a single
+parameter called ``gamma`` (fixed when creating the object):
 
 .. math::
 
     f(q) \propto q^{\gamma(m_1)}
 
-Only the default ``gamma="D&K"`` makes the exponent depend on primary mass.
-Following `Duchene & Kraus (2013)`_ (Table 1 and Fig. 3), **ASteCA** uses
-:math:`\gamma=4.2` below
-:math:`0.1\,M_{\odot}`, :math:`0.4` for :math:`0.1-0.6\,M_{\odot}`, :math:`0.3` for
-:math:`0.6-1.4\,M_{\odot}` and :math:`-0.5` for :math:`1.4-6.5\,M_{\odot}`.
-For higher masses, **ASteCA** assumes a uniform distribution (:math:`\gamma=0`).
+The default value is ``gamma="D&K"`` which makes the exponent depend on primary mass
+(:math:`m_1`), following `Duchene & Kraus (2013, Table 1 and Fig. 3)`_.
+The other options are independent of the primary mass. These are the two
+distributions of `Fisher et al. (2005, Table 3)`_ (``gamma="fisher_stepped"`` and
+``gamma="fisher_peaked"``) and the distribution of
+`Raghavan et al. (2010, Fig. 16, left)`_ (``gamma="raghavan"``).
 
-To avoid jumps in mass ratios and binary photometry at the boundaries,
-**ASteCA** assigns these exponents to :math:`0.1, 0.245, 0.917, 3.02` and
-:math:`10.2\,M_{\odot}`, respectively. It interpolates :math:`\gamma` linearly
-in :math:`\log_{10}(m_1)` between these points and holds it constant outside
-them. The interpolated exponent can differ from the tabulated value within a
-mass range, e.g. :math:`\gamma\approx2.5` for :math:`m_1=0.15\,M_{\odot}`.
-
-The other options are independent of primary mass. They include the two
-distributions of `Fisher et al. (2005)`_ (``gamma="fisher_stepped"`` and
-``gamma="fisher_peaked"``, Table 3) and the distribution of
-`Raghavan et al. (2010)`_ (``gamma="raghavan"``, Fig. 16, left).
-The figure below shows them, with the primary masses of the ``D&K`` distribution drawn
-from the default IMF (``chabrier_2014``).
+The figure below shows the four options.
 
 .. figure:: ../_static/qdist_mass.webp
     :align: center
 
-The Fisher distributions (top row) favor :math:`q` values close to unity (i.e.:
-secondary masses that are similar to the primary masses), the Raghavan distribution
-(bottom row) is closer to uniform except for its peak at :math:`q\approx1`, and the
-Duchene & Kraus distribution (bottom row) increases steadily towards :math:`q=1`, as
+The Duchene & Kraus distribution (top row) increases steadily towards :math:`q=1`, as
 most of the primary masses drawn from the IMF are below :math:`0.6\,M_{\odot}`, where
-its exponent is largest.
+its exponent is largest. The Raghavan distribution (top row) is closer to uniform
+except for its peak at :math:`q\approx1`.
+The Fisher distributions (bottom row) favor :math:`q` values close to unity (i.e.:
+secondary masses that are similar to the primary masses)
 
-You can also select a numeric value ``gamma > -1``, which will be used as an
+The user can also select a numeric value ``gamma > -1``, which will be used as an
 exponent in the power-law function :math:`f(q) \propto q^{\gamma}`. The figure below
-shows this distribution for three ``gamma`` (:math:`\gamma`) values, where ``gamma=0``
-means a uniform distribution.
+shows this distribution for three ``gamma`` values:
 
 .. figure:: ../_static/qdist_unif.webp
     :align: center
+
+Here ``gamma=0`` means a uniform distribution, ``gamma=-0.25`` favors low-mass
+companions, and ``gamma=2`` favors high-mass companions.
+
+
+
+
+
 
 
 .. _extinction_law:
@@ -628,7 +669,7 @@ to the color excess through
 
 .. math::
 
-    A_V = R_V \, E(B-V).
+    R_V = A_V / E(B-V)
 
 The extinction law converts the visual extinction of each star to extinction
 in the selected filters. The ``ext_law`` argument selects one of two laws.
@@ -643,11 +684,9 @@ in the selected filters. The ``ext_law`` argument selects one of two laws.
 
 .. important::
 
-    With ``CCMO``, you can fit ``Rv`` when the model allows nonzero extinction.
+    ``Rv`` can be fitted only with the ``CCMO`` law.
     The ``GAIADR3`` coefficients assume a single extinction curve
-    (:math:`R_V \simeq 3.1`). The value of ``Rv`` has no effect with this law.
-    **ASteCA** warns if its default differs from 3.1 and
-    :py:class:`asteca.Sampler` rejects a prior on it.
+    (:math:`R_V \simeq 3.1`) and the value of ``Rv`` has thus no effect with this law.
 
 The figure below shows a comparison of the extinction laws implemented in **ASteCA**.
 Left panel: the ``CCMO`` law showing the normalized extinction curve
@@ -673,27 +712,22 @@ different extinction model, please drop me an `email <mailto:gabrielperren@gmail
 Differential reddening
 ======================
 
-For ``DR > 0``, ``DR_distribution`` selects how the extinction varies among stars.
-The default is ``"foreground"``. To switch models, set
-``synthcl.DR_distribution = "internal"`` without reloading the isochrones or
-recalibrating the object. To compare fits, use a new sampler for each model
-and allow nonzero ``DR``. Before estimating properties, restore the selected
-fit's model with ``synthcl.DR_distribution = sampler.DR_distribution``.
-
-Both models assign to each star :math:`i` the absorption
+The ``DR_distribution`` model determines how the differential reddening parameter
+:math:`DR` affects the variable extinction among stars. It is related to the general
+absorption :math:`A_V` and the absorption of a given star  :math:`A_i`, as:
 
 .. math::
 
    A_i = A_V + f_i\, DR, \qquad 0 \le f_i \le 1
 
-where :math:`A_V` and :math:`DR` are the extinction parameters and :math:`f_i` is a per-star
-random fraction. Defined this way, :math:`A_V` is the **minimum** or **blue edge**
-absorption in the cluster and :math:`A_V + DR` the maximum. Every star has
+where :math:`f_i` is a per-star random fraction. Defined this way, :math:`A_V` is the
+**minimum** or **blue edge**
+absorption in the cluster and :math:`A_V + DR` is the maximum. Every star has
 :math:`A_V \le A_i \le A_V + DR`.
 
-The models differ only in how :math:`f_i` is distributed. That distribution models
-the geometry of the dust, which in turn sets what :math:`DR` means physically.
-The figure below shows the geometry of the two models.
+The ``foreground, internal`` models differ only in how :math:`f_i` is distributed. That
+distribution models the geometry of the dust, which in turn sets what :math:`DR` means
+physically. The figure below shows the geometry of the two models.
 
 .. figure:: ../_static/dr_models_geometry.webp
     :align: center
@@ -823,15 +857,18 @@ isochrone at :math:`A_V` and spreads redwards from there up to the maximum
     :align: center
 
 
+
+
+
 .. _bss_identification:
 
 Blue straggler identification
 =============================
 
-For each retained model, :py:meth:`asteca.Synthetic.derive_properties`
-identifies blue straggler candidates in the CMD selected by ``color_idx``.
-A star must be brighter than the turn-off magnitude and bluer than the
-color limit shown below.
+The
+:py:meth:`Synthetic.derive_properties() <asteca.Synthetic.derive_properties>`
+method identifies blue straggler candidates (BSS) in the CMD. A star must be brighter
+than the turn-off magnitude and bluer than the color limit shown below.
 
 .. math::
 
@@ -839,44 +876,35 @@ color limit shown below.
     c < \min\left(c_{\rm obs,5},\, c_{\rm TO} - 0.05\,\mathrm{mag}\right).
 
 Here :math:`c_{\rm obs,5}` is the fifth percentile of observed colors near
-:math:`m_{\rm TO}`. The color offset separates the region from the isochrone.
-The observed color limit keeps the region from extending into the observed
-main sequence.
+:math:`m_{\rm TO}` (keeps the region from extending into the observed
+main sequence). The ``0.05`` color offset separates the region from the
+isochrone.
 
-The automatic turn-off point :math:`(c_{\rm TO}, m_{\rm TO})` is measured on
+The turn-off point :math:`(c_{\rm TO}, m_{\rm TO})` is measured on
 the isochrone at :math:`A_V + f_5\,DR`, where :math:`f_5` is the fifth
 percentile of the sampled :ref:`differential reddening fractions <dr_models>`.
 This places the turn-off near the blue edge of the bulk of the stars.
-The fraction of retained models in which a star falls in the BSS region
-gives its ``bss_prob``.
+The fraction of retained models in which a star falls in the BSS region, shown in the
+figure below, gives its ``bss_prob``.
 
 .. figure:: ../_static/bss_region.webp
     :scale: 50%
     :align: center
 
-To supply a turn-off point, set
-``turn_off=(color, magnitude, stddev_color, stddev_magnitude)``. The method
-draws one point per retained model from the specified normal distributions
-and uses it directly, without a color offset or cap. You can inspect the
-turn-off points in ``synthcl.turn_off_points``.
+To supply a manual turn-off point, set
+``turn_off=(color, magnitude, stddev_color, stddev_magnitude)``.
 
-**Blue straggler masses**
+Given their position in the CMD, BSSs masses (``mass_bss``) must be estimated using
+**young** isochrones. **ASteCA** uses the isochrones of the
+main grid with :math:`\log_{10}(t/\mathrm{yr}) \leq 7`. If the main grid does not
+contain these ages, the user must supply a file or directory of young
+(:math:`\log_{10}(t/\mathrm{yr}) \leq 7`) isochrones via the ``isochs_young_path``
+argument (same service and photometric system as for the main grid). If no young
+isochrones are available, the BSS masses can not be estimated and ``mass_bss`` is
+``NaN`` for all stars.
 
-The synthetic clusters do not include a BSS population. To estimate
-``mass_bss``, **ASteCA** uses the isochrones of the main grid with
-:math:`\log_{10}(t/\mathrm{yr}) \leq 7`. If the main grid does not contain these ages,
-supply a file or directory of young isochrones via ``isochs_young_path``. Use the same
-service and photometric system as for the main grid. If given, these isochrones are
-used instead of the main ones, even if the latter contain
-:math:`\log_{10}(t/\mathrm{yr}) \leq 7`. **ASteCA** caches them for subsequent calls
-with the same path.
 
-Each retained model is assigned one young isochrone, which is
-moved to the model's ``dm``, ``Av`` and ``Rv`` with ``DR=0``: the one with the
-metallicity closest to the model's ``met``, cycling through the young ages. The method finds its nearest
-point to each observed star using the magnitude and first color, even if the second
-color was used for BSS identification. If there are fewer models than young ages,
-the models are repeated so that all the ages are used.
+
 
 
 .. _cluster_bfr_bss:
@@ -884,11 +912,10 @@ the models are repeated so that all the ages are used.
 Cluster binary fraction and BSS count
 =====================================
 
-For each retained model, the :ref:`stellar classifications <stellar_data>` give
-the fraction of observed systems classified as binary (``binar_fr``) and the
-number classified as BSSs (``N_bss``). Only stars with complete photometry enter
-these calculations. A star in the BSS region is excluded from the binary count
-even if its closest synthetic system is binary.
+The fraction of observed systems classified as binary (``binar_fr``) and the
+number classified as BSSs (``N_bss``) are estimated from the stellar properties
+(see :ref:`cluster_data`). Only stars with complete photometry enter
+these calculations. A star in the BSS region is excluded from the binary count.
 
 All stars in a model share its fundamental parameters, so the spread across
 models reflects uncertainty in those parameters. The **mean** of the model
@@ -909,16 +936,14 @@ identities need not hold for the medians returned by default.
 Cluster mass estimation
 =======================
 
-For each retained model, :py:meth:`asteca.Synthetic.derive_properties` estimates
-the present-day mass from the simulated population. It then uses the age,
-metallicity and ambient density to estimate the initial mass and the losses
-due to stellar evolution and dissolution. You can change the Galactic potential
-and disruption parameters with ``galaxy_potential`` and ``disruption``.
-
-The stellar evolution model covers :math:`0.0004 \leq Z \leq 0.02`. **ASteCA**
-interpolates its coefficients linearly in :math:`\log_{10} Z` and uses the
-nearest tabulated metallicity outside this range. This affects ``M_init``,
-``M_evol`` and ``M_dyn``.
+The
+:py:meth:`Synthetic.derive_properties() <asteca.Synthetic.derive_properties>`
+method estimates
+the present-day mass from the simulated population. It uses the age,
+metallicity and ambient density ``rho_amb`` to estimate the initial mass and the losses
+due to stellar evolution and dissolution. The user can alternatively supply a value for
+the ``rho_amb`` parameter, as well as modify the Galactic potential
+and disruption via the  ``galaxy_potential`` and ``disruption`` parameters.
 
 
 **Initial mass**
@@ -980,11 +1005,11 @@ is the mass of the members of the simulated cluster that are not observed:
 * the drawn stars that were not kept (fainter than the maximum magnitude), and
 * the stars of the IMF outside of that mass range that they represent and that are
   still alive (i.e.: below the maximum mass of the isochrone), obtained by
-  integrating the IMF,
+  integrating the IMF, plus the expected mass of their binary companions.
 
-plus the expected mass of their binary companions. If fewer stars than observed could
-be generated, both :math:`M_{obs}` and :math:`M_{phot}` are scaled by the ratio of
-the number of observed stars to the number of generated stars.
+If fewer stars than observed could be generated, both :math:`M_{obs}` and :math:`M_
+{phot}` are scaled by the ratio of the number of observed stars to the number of
+generated stars.
 
 
 **Evolutionary mass loss**
@@ -1030,7 +1055,10 @@ The :math:`\gamma` constant is usually set to 0.62 (`Boutloukos & Lamers 2003
 :math:`\mu_{\text{evol}}(Z, t)` parameter can be estimated using a 3rd degree polynomial
 as shown in
 `Lamers, Baumgardt & Gieles (2010) <http://adsabs.harvard.edu/abs/2010MNRAS.409..305L>`_,
-Table B2.
+Table B2. That table covers :math:`0.0004 \leq Z \leq 0.02`. **ASteCA**
+interpolates its coefficients linearly in :math:`\log_{10} Z` and uses the
+nearest tabulated metallicity outside this range. This affects
+:math:`M_{i}`, :math:`\Delta M_{evol}` and :math:`\Delta M_{dyn}`.
 
 That polynomial fits the remaining mass fraction :math:`\mu` of stars *plus* stellar
 remnants. In their Eq. 1, the fraction of each type of remnant ejected from the
@@ -1113,10 +1141,11 @@ effects) which we estimate simply inverting Eq :eq:`eq_Mi1` as:
 .. _dust_extinction: https://dust-extinction.readthedocs.io/
 .. _extinction: https://extinction.readthedocs.io/en/latest/
 .. _IDL Astronomy User's Library: https://github.com/wlandsman/IDLAstro
-.. _Salpeter (1955): https://ui.adsabs.harvard.edu/abs/1955ApJ...121..161S
-.. _Kroupa (2001): https://ui.adsabs.harvard.edu/abs/2001MNRAS.322..231K/
-.. _Chabrier et al. (2014): https://ui.adsabs.harvard.edu/abs/2014ApJ...796...75C
-.. _Duchene & Kraus (2013): https://doi.org/10.1146/annurev-astro-081710-102602
-.. _Fisher et al. (2005): https://doi.org/10.1111/j.1365-2966.2005.09193.x
-.. _Raghavan et al. (2010): https://doi.org/10.1088/0067-0049/190/1/1
-.. _Offner et al. (2023): https://ui.adsabs.harvard.edu/abs/2023ASPC..534..275O
+.. _Salpeter 1955: https://ui.adsabs.harvard.edu/abs/1955ApJ...121..161S
+.. _Kroupa 2001: https://ui.adsabs.harvard.edu/abs/2001MNRAS.322..231K/
+.. _Chabrier et al. 2014: https://ui.adsabs.harvard.edu/abs/2014ApJ...796...75C
+.. _Duchene & Kraus (2013, Table 1 and Fig. 3): https://doi.org/10.1146/annurev-astro-081710-102602
+.. _Fisher et al. (2005, Table 3): https://doi.org/10.1111/j.1365-2966.2005.09193.x
+.. _Raghavan et al. (2010, Fig. 16, left): https://doi.org/10.1088/0067-0049/190/1/1
+.. _Offner et al. (2023, Fig 1 and Table 1):
+ .. https://ui.adsabs.harvard.edu/abs/2023ASPC..534..275O
