@@ -130,13 +130,20 @@ def cic_sum(
     n_obs: np.ndarray,
     synth_clust: np.ndarray,
 ) -> float:
-    r"""Poisson likelihood ratio of Tremmel et al (2013), Eq 10 with v_{i,j}=1 (see
-    the documentation), up to the terms that only depend on the observed cluster.
+    r"""Log pseudo-likelihood based on Tremmel et al. (2013), Eq. 10 with
+    :math:`v_{i,j}=1`.
+
     This is the core of :py:meth:`Tremmel.log_lkl`. The numbers of observed (``n``)
     and synthetic (``m``) stars of each bin are the (real valued) cloud-in-cell counts
     of :py:func:`cic_counts`, and ``lnG(n + m + 1/2) - lnG(m + 1/2)`` is summed over
     the bins with ``n > 0`` (the ``1/2`` comes from the Jeffreys prior of Eq 8 in
     Tremmel et al).
+
+    We omit terms that depend only on the observed cluster and also
+    :math:`-M\log 2`, where :math:`M=\sum_i m_i` includes all bins, even those with
+    :math:`n_i=0`. Weight outside the Hess diagrams is discarded, so this term
+    favors models that lose more weight at the boundaries. In tests on mock clusters,
+    omitting it improved parameter recovery, especially for age.
 
     :param hist_args: Per-color ``(nx, xmin, xmax, ny, ymin, ymax)`` arguments of the
         Hess diagrams, shape ``(N_colors, 6)``
@@ -149,8 +156,7 @@ def cic_sum(
         Must not be empty
     :type synth_clust: np.ndarray
 
-    :return: Log likelihood value (up to the constant terms that only depend on the
-        observed cluster)
+    :return: Log pseudo-likelihood before normalization and temperature scaling.
     :rtype: float
     """
     if _HAS_NUMBA:
