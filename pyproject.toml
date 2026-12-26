@@ -59,3 +59,6 @@ style = "sphinx"
 check-style-mismatch = true
 exclude = "(.venv|helpers*|docs|tests)"
 native-mode-noqa-location = "definition"
+
+[tool.ruff]
+src = ["."]

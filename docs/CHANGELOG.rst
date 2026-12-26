@@ -7,339 +7,272 @@ Changelog
 #########
 
 
-`[v0.8.0] <https://github.com/asteca/asteca/releases/tag/v0.8.0>`__ - 2026-11-XX
+`[v0.8.0] <https://github.com/asteca/asteca/releases/tag/v0.8.0>`__ - 2026-12-XX
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
 This is a very large update, with many breaking changes and bug fixes, hence the
-jump to 0.8.0. The most important changes are:
+jump to 0.8.0. Results are not identical to previous versions for the same ``seed``.
 
-- New differential reddening models, selected with ``DR_distribution``: ``foreground``
-  (new default; dust-free cluster behind a patchy foreground screen) and ``internal``
-  (dust mixed with the cluster stars, behind a uniform foreground screen). In both the
-  absorption of each star is ``Av + f * DR`` with ``f`` in ``[0, 1]``, so ``Av`` is now
-  the minimum absorption. The ``uniform`` (previous default) and ``normal`` models were
-  removed: their clipping at zero produced a spurious population of unreddened stars.
-  The model can be changed at any time by setting the ``DR_distribution`` attribute
-  of the ``Synthetic`` object (e.g.: ``synthcl.DR_distribution = "internal"``), which
-  is used by all its methods and by ``Sampler``. The fractions of both models are
-  computed once from the same random values, so changing the model has no cost
-- The differential reddening is drawn for each synthetic star, instead of each
-  isochrone point. Previously, the stars interpolated between two isochrone points
-  shared their absorption values, which produced straight streaks in the synthetic
-  CMDs and a spread of the absorption ~18% narrower than that of the selected model.
-  On mock clusters this biased the fitted ``DR`` and ``loga`` (e.g.: ``loga`` too
-  young by 0.2 dex in a ``DR=2.4`` cluster), and the ``DR`` of clusters with more
-  than ~1000 stars. The extinction is applied after the binarity, with the
-  ``GAIADR3`` coefficients evaluated at the intrinsic color of the system. The cost
-  per synthetic cluster is about the same, but more candidate stars are generated for
-  large ``DR`` values. Results are not identical to previous versions for the same
-  ``seed``
-- The mass ratio of the binary systems is drawn for each synthetic star, instead of
-  each isochrone point. Previously the binary systems interpolated between two
-  isochrone points shared their mass ratios, so the binary sequence followed a jagged
-  line through the isochrone points instead of filling the band between the single
-  star sequence and the equal-mass sequence (clearly visible in the low mass region).
-  Also, outside of the grid nodes the photometry of the binary systems was averaged
-  over the four surrounding isochrones (each with its own mass ratios), and did not
-  match the secondary masses returned (up to ~0.3 mag). The secondary of each binary
-  system is now interpolated in the isochrone and its flux added to the primary's.
-  The ``D&K`` mass-ratio distribution interpolates its ``gamma`` exponents in
-  ``log10(m1)`` between the centers of their primary mass ranges, instead of
-  changing abruptly at their limits (which made the mass ratios jump for similar
-  primary masses). A float ``gamma`` must be larger than ``-1``. The expected mass of
-  the companions used by the total mass estimates is now that of the mass-ratio
-  distribution. The cost of a likelihood evaluation increases by ~20% for clusters
-  with ~1500 stars, and decreases by ~15% for clusters with ~200 stars. Results are
-  not identical to previous versions for the same ``seed``
-- ``Synthetic.get_models()``, ``Synthetic.stellar_parameters()`` and
-  ``Synthetic.cluster_masses()`` were merged into the new
-  ``Synthetic.cluster_properties()`` method (**breaking change**). It takes the
-  ``model, model_std`` dictionaries (e.g.: from ``Sampler.summary()``), samples the
-  synthetic clusters, and returns a dictionary with the per-star values (``stars`` key,
-  as returned before by ``stellar_parameters()``) and the cluster values (``cluster``
-  key): the masses, now given as ``(median, 16th, 84th)`` percentiles instead of median
-  and STDDEV, and the new total binary fraction (``binar_fr``, from the exact
-  Poisson-binomial distribution of the ``binar_prob`` values; ``binar_fr_models``, its
-  distribution across the sampled synthetic clusters) and number of BSSs (``N_bss``).
-  The parameters of the Galaxy's potential and of the cluster's disruption are grouped
-  in the ``galaxy_potential, disruption`` dictionaries. The BSS region is now defined
-  by a single point (the turn-off point shifted ``-0.05`` in color) instead of two,
-  and a manual turn-off point can be given with the ``turn_off`` argument. The
-  turn-off point is located on the isochrone moved to the absorption
-  ``Av + f_5 * DR`` (``f_5``: 5th percentile of the differential reddening fractions)
-  instead of the ``DR=0`` isochrone, which for large ``DR`` lies far to the blue of
-  the cluster (e.g.: trumpler5, ``DR~2.1``: 14 -> 42 BSSs, injected BSSs recovered
-  7% -> 43% in a mock). This color limit is capped at the blue edge (5th percentile)
-  of the observed colors around the turn-off magnitude, so that the region never
-  extends into the observed main sequence. A manual ``turn_off`` is given as
-  ``(color, magnitude, stddev_color, stddev_magnitude)``, and the turn-off points
-  used are stored in the ``turn_off_points`` attribute (keys ``color_idx, to_col,
-  to_mag, manual``). If no coordinates are available, the initial, evolutionary and
-  dynamical masses are ``nan`` (with a warning) instead of raising an error. The
-  entries below that refer to the previous method names describe changes with
-  respect to them
-- Per-star values (``stars`` key of ``Synthetic.cluster_properties()``, previously
-  returned by ``Synthetic.stellar_parameters()``; **breaking change**): the keys
-  ``m1, m1_std, m2, m2_std`` were renamed to
-  ``mass_single, mass_single_std, mass_binar, mass_binar_std``, and the new keys
-  ``single_prob, mass_bss, mass_bss_std`` (and ``star_id``, if available) were added.
-  The three probabilities ``single_prob, binar_prob, bss_prob`` now add up to ``1``
-  (``binar_prob`` is multiplied by ``1-bss_prob``)
-- Added estimation of BSSs masses (``mass_bss``), via the ``isochs_young`` argument of
-  ``Synthetic.cluster_properties()`` (an ``Isochrones`` object with ``log(age)<=7``
-  isochrones)
-- The per-star masses now take into account the photometric uncertainties
-- The turn-off point of an isochrone (used to define the BSS region) is now the bluest point of the isochrone,
-  ordered by initial mass, before its color increases by more than ``0.3`` mag. The
-  previous method (first sustained increase of the smoothed color derivative) stopped
-  ~1 mag below the turn-off for most isochrones with ``log(age)`` 7-9.5. On the
-  PARSEC and MIST grids the new turn-off is the bluest main sequence point for >98%
-  of the isochrones with ``log(age)>=7``. On 100 UCC clusters the turn-off moved up to
-  ~1 mag brighter (median 0.05 mag), with nearly unchanged numbers of BSSs
+**Performance**
+
+- ``numba`` (optional) is used if installed, to compile the most demanding functions
+  (new ``numba`` and ``all`` extras: ``pip install "asteca[all]"``). Results are
+  identical with and without it for a given ``seed``, except for the
+  log-likelihoods of ``Sampler``, which differ by ~1e-13 (rounding of the lnGamma
+  function). Compared to v0.7.0:
+
+  - Synthetic clusters: ~2-5X faster with ``numba`` (up to ~1.3X more in
+    batches). Without it, ~15-20% slower when ``DR>0`` (differential
+    reddening drawn per star, see below)
+  - Likelihood: ~5-9X faster with ``numba``, same speed without it
+  - With or without ``numba``: ``Synthetic`` instantiation and calibration ~4-10X
+    faster, isochrone loading ~7X, ``Cluster.membership_probabilities()`` ~30%
+
+- ``Synthetic.generate()`` detects batches automatically. Passing a 1D array
+  or sequence for any parameter returns a list of clusters, even for one model.
+  Scalar inputs return a single array. Remove the ``batch`` argument from
+  existing calls and pass ``show_errors`` by keyword.
+- ``Synthetic.generate()`` shows a warning if ``N_stars`` is given after
+  ``calibrate()``, since it is ignored (the observed cluster sets the number of
+  stars). Its default is now ``None``, which still generates 100 stars if the object
+  was not calibrated.
+
+**Fitting**
+
+- New ``Sampler`` class: Sequential Monte Carlo with persistent sampling (adapted
+  from pocoMC, no extra packages required), evaluated in batches and, with
+  ``numba``, in parallel threads (``n_threads``; by default numba's setting, one
+  thread per logical CPU). ``temperature="auto"`` (the default) sets the likelihood
+  temperature from the number of members (with valid photometry), the number of
+  colors, and the number of fitted parameters (doubled for at most two fitted
+  parameters and up to 150 members). ``summary()``
+  returns the median, mean, main mode, STDDEV and 16th/84th percentiles of each
+  parameter (with a warning when the posterior has a second mode, which gives the
+  weight and the medians of all the parameters in both solutions, or when the median
+  falls between separate modes), the mean extinction
+  ``A_mean = Av + f_mean * DR`` (better constrained than ``Av`` and ``DR``), the ESS
+  of the distinct posterior samples (``ess_unique``), the goodness of fit of the
+  posterior medians (``D``, ``D_std``), and the best solution found (``best_params``). After ``run()`` the sampler stores ``n_iter``, ``n_calls``,
+  ``logz``, ``timed_out`` and ``DR_distribution``. It warns when a posterior piles up against a prior limit that is not
+  the lowest valid value of the parameter (e.g.: ``Av=0``), or against the limits of
+  the isochrone grid.
+  The ``seed`` is inherited from ``Synthetic``, so fits are reproducible.
+  Priors are uniform ``(min, max)`` limits or ``(dist, min, max)``: a frozen
+  ``scipy.stats`` distribution truncated to ``[min, max]``
+- The ``Likelihood`` class was removed (**breaking change**). The Poisson likelihood
+  ratio is built into ``Sampler``, with the observed Hess diagram set by
+  ``Synthetic.calibrate()`` (twice the number of bin edges from Knuth's rule, which gives
+  ~13% smaller errors on mock clusters); the ``likelihood`` and ``bin_method`` arguments
+  were removed. A normalized distance of ``1`` or more means no overlap, and the CMD penalty
+  only applies to models with no overlap, which fixes stalled fits of small
+  clusters. Other likelihoods or samplers can use ``Synthetic.generate()``
+- The new ``Synthetic.goodness_of_fit()`` method measures CMD overlap across
+  clusters of different sizes and warns about poor fits. ``Sampler.run()``
+  computes it for the posterior medians at the end of each run (``D`` and ``D_std``
+  returned by ``summary()``)
+- With respect to pocoMC's sampler, ``Sampler`` keeps the posterior from resting on a
+  few points copied many times (with pocoMC's settings, a median of ~120 distinct
+  points in 50 UCC clusters, as few as 8, while the ESS counted each copy as
+  independent). In those tests every run had at least ~250 distinct points, at ~1.25X
+  the total run time (1.06X for the median cluster):
+
+  - The likelihood bins the observed and synthetic Hess diagrams with cloud-in-cell
+    weights (each star split among its four nearest bins) instead of integer counts,
+    so it changes continuously with the parameters: ~25% fewer likelihood calls,
+    results that change less with the seed, and ~10-20% wider posteriors
+  - The MCMC move of each iteration takes a minimum number of steps, set from the
+    acceptance rate, so that few particles remain at their starting point.
+    With ``verbose=2`` or higher, ``unmoved`` shows the fraction that stayed at their
+    starting parameter values. ``run()`` warns if the last move reached its hard
+    step limit and this fraction exceeded 10%
+  - The run ends when the ESS of the distinct posterior points reaches ``n_total``,
+    with at most 40 iterations with the particles sampling the posterior per call
+    to ``run()`` and a warning if that is not enough. ``Sampler.run()`` uses ``n_total=256`` by default.
+    At most 200 iterations before the particles sample the posterior are run per
+    call (a normal fit takes ~15-25), with a warning if they do not reach it
+- The MCMC proposal of ``Sampler`` differs from pocoMC's t-pCN steps, whose
+  Student-t fit always returned infinite degrees of freedom (a numerical bug), so
+  that all the steps were Gaussian. The Student-t is fitted with 3 degrees of
+  freedom, and each particle makes either a pCN step with a random scale drawn from
+  the Student-t's scale mixture (probability 0.75) or a small random-walk step
+  (0.25). On 250 UCC clusters it gives the same posteriors with 0.76X the likelihood
+  calls (0.80X the time), and finds separate modes more often (e.g. the young
+  solution of Kronberger 25 with 8/8 seeds, against 4/8). The MCMC moves end once
+  the mean log-density of the target stops increasing, tempered and in the
+  transformed space where the moves work, i.e. with the log-Jacobian of the
+  transform (pocoMC: untempered, in parameter space; without the Jacobian the moves
+  ended too early close to a prior limit, which biased the means towards the
+  interior of the prior and the log-evidence low by ~0.1 in tests with known
+  posteriors). ``posterior()`` and ``summary()`` use all the samples with a non-zero
+  weight (pocoMC discards those with the smallest weights while keeping 99% of the
+  ESS: the tails, which made the posteriors of the same tests 1-4% narrower; on UCC
+  clusters <1%). The sampler core checks for NaN or ``+inf`` log-likelihoods and degenerate
+  Student-t fits (a singular or ill-conditioned scale matrix, e.g. from collinear
+  points, gets a small diagonal jitter). Prior draws with a zero likelihood are kept in the initial sample
+  (pocoMC replaces them, which biases the evidence), with an informative error if
+  too few of them have a non-zero likelihood, and a warning if the likelihood is zero
+  on most of the prior. The dynamic target ESS never drops below 1 (pocoMC's can
+  reach 0). The stored particle history is read-only, the progress callback gets a
+  copy of the current particles, ``n_effective``, ``n_active`` and ``n_total`` must
+  be whole numbers, and ``n_active`` must be larger than the number of fitted
+  parameters
+
+- New ``max_time`` argument of ``Sampler.run()``: maximum run time in seconds,
+  checked between iterations. A stopped run sets ``timed_out=True``, warns (strongly
+  if the particles did not yet sample the posterior), and can be continued by calling
+  ``run()`` again
+
+**Synthetic clusters**
+
+- The four ``Synthetic`` methods that accept fundamental parameters now use
+  ``params`` (**breaking change** for keyword calls). In ``get_isochrone()``, replace
+  ``fit_params=`` with ``params=``. In ``derive_properties()``, replace ``model=`` and
+  ``model_std=`` with ``params=`` and ``params_std=``, respectively. Positional calls
+  are unchanged.
+- The ``Isochrones`` class was merged into ``Synthetic`` (**breaking change**): the
+  isochrones are loaded by ``Synthetic``, whose first arguments are those of
+  ``Isochrones`` (``model`` renamed to ``isochs_model``), e.g.:
+  ``Synthetic(isochs_model="parsec", isochs_path=..., mag=..., color=..., ...)``.
+  All the arguments after ``color`` must be given by name. The ``zmin, zmax, amin,
+  amax, met_age_dict`` attributes are now attributes of ``Synthetic``. The loaded
+  isochrones are no longer kept twice in memory (~160 MB less for the UCC grid)
+- New differential reddening models, set with the ``DR_distribution`` attribute
+  (changeable at any time): ``foreground`` (default) and ``internal``. The absorption
+  of each star is ``Av + f * DR`` with ``f`` in ``[0, 1]``, so ``Av`` is now the
+  minimum absorption. The ``uniform`` and ``normal`` models were removed (**breaking
+  change**): their clipping at zero produced spurious unreddened stars
+- The differential reddening and the binary mass ratios are drawn per synthetic star
+  instead of per isochrone point. This removes the streaks in the synthetic CMDs, the
+  ~18% too narrow absorption spread (which biased ``DR`` and ``loga``), the jagged
+  binary sequence, and binary photometry that did not match the secondary masses (up
+  to ~0.3 mag). The ``D&K`` ``gamma`` exponents are interpolated in mass instead of
+  jumping at the limits of their ranges
+- The masses are drawn for each model from the IMF restricted to the observable mass
+  range, instead of from a fixed IMF sample, so synthetic clusters no longer run out
+  of stars (this biased old or distant clusters, e.g.: ``ngc6791`` fitted with
+  ``loga=9.5`` instead of ``9.9``). The ``max_mass`` argument was removed (**breaking
+  change**); memory drops from ``>=0.5 GB`` to ``~60 MB``
 - The binary fraction parameters ``alpha, beta`` were renamed to ``bf_min, bf_amp``
   (**breaking change**): ``bf_min`` is the binary fraction of the lowest masses and
   ``bf_amp`` its rise towards high masses. Same equation and default values
   (``0.09, 0.94``)
-- Generating a synthetic cluster with a negative ``bf_min, bf_amp, Av, DR, dm`` or with
-  ``Rv <= 0`` now raises a ``ValueError`` (as ``met, loga`` outside of the isochrones'
-  ranges already did)
-- ``Synthetic.get_models()`` (and the estimation of BSSs masses) now samples each
-  parameter from a normal distribution truncated to its valid range, instead of
-  allowing negative values (e.g.: ``Av<0``) or clipping ``met, loga`` to the limits of
-  the isochrones
-- ``Synthetic.calibrate()`` now sets the number of synthetic stars to the number of
-  observed stars with valid photometry (before: all the stars, including those with
-  ``nan`` photometry)
-- Added ``show_errors`` argument to ``Synthetic.generate()``, to print the reason when
-  an empty synthetic cluster is returned
-- A warning is shown when the ``GAIADR3`` extinction law is used with a default ``Rv``
-  value different from ``3.1``, since this law does not use the ``Rv`` parameter
-- The ``Likelihood`` class was removed from the public API (**breaking change**). The
-  Poisson likelihood ratio is now built into ``Sampler``: the observed cluster's Hess
-  diagram is obtained by ``Synthetic.calibrate()``, and ``Sampler`` no longer takes a
-  ``likelihood`` argument. The ``bin_method`` argument was removed: the Hess diagram
-  always uses Knuth's rule for the number of bins (the previous default). To use a
-  different likelihood or sampler, generate the synthetic clusters with
-  ``Synthetic.generate()``. Compared to the distance returned by ``Likelihood.get()``,
-  the likelihood used by ``Sampler`` is normalized so that ``1`` always means no
-  overlap between the observed and synthetic clusters (before, its maximum value
-  depended on the cluster), and the CMD median-based penalty is only applied to
-  synthetic clusters with no overlap with the observed cluster (before: when the
-  distance was larger than ``0.5``), which fixes stalled fits for small clusters. The
-  magnitude and color differences of the penalty are scaled by the widths of the Hess
-  diagram ranges, so that the magnitude no longer dominates it
-- ``Sampler.summary()`` returns the statistics of the mean extinction of the cluster
-  stars, ``Av + f_mean * DR`` (``A_mean`` key), obtained for each posterior sample.
-  When ``DR`` is fitted it is better constrained than ``Av`` and ``DR``, which are
-  anti-correlated
-- Added the ``Synthetic.cmd_overlap()`` method, a goodness of fit value that can be
-  compared across clusters with any number of stars. It takes the parameters
-  dictionary (the synthetic cluster is generated internally), and shows a warning for
-  poor fits (``D>0.25`` and ``D>3*D_std``)
-- The ``eq_to_gal`` argument of ``Membership.bayesian()`` now defaults to ``True``
-  (**breaking change**), as in ``Membership.fastmp()`` and ``Cluster.get_nmembers()``:
-  the ``(ra, dec)`` coordinates are converted to galactic ``(lon, lat)`` before
-  estimating the probabilities. Pass ``eq_to_gal=False`` to obtain the previous
-  results
-- Added ``mag_correct`` argument to ``Membership.fastmp()`` to remove the bias towards
-  stars with small uncertainties (i.e.: brighter stars). The probabilities are adjusted
-  so that a ``P>=0.5`` cut follows the magnitude distribution of the members selected
-  with no error resampling
-- Added ``star_id`` argument (and attribute) to ``Cluster`` class to store the original
-  star IDs from the input data (also returned by ``Synthetic.stellar_parameters()``)
-- The radial velocities read from the UCC members file are now stored as the
-  ``Rad_v, eRad_v`` attributes of ``Cluster`` (before: ``Rv, e_Rv``, which could be
-  confused with the extinction parameter ``Rv``)
-- ``Cluster.to_csv()`` now also saves the ``star_id`` column, and the radial
-  velocities (``Rad_v, eRad_v``) if they were loaded from the UCC members file
-- ``pandas`` and ``pyarrow`` are now required dependencies. They are used to load the
-  UCC members file and by ``Cluster.to_csv()`` (v0.7.0 imported ``pandas`` for these
-  without declaring it as a dependency)
-- Added ``mass_interpolation`` argument to ``Isochrones``, to select how the
-  interpolation points are distributed along the isochrones with no EEPs (i.e.: PARSEC
-  and BASTI): ``mass_skewed`` (default, more points towards the largest masses, which
-  gives a better interpolation), or ``mass_uniform``
-- More checks and warnings when loading the isochrones. The ``N_points`` value shown
-  when loading them is now the number of points actually used (for MIST isochrones
-  this is the number of EEPs, not the ``N_points`` argument)
-- Warnings are now shown as ``UserWarning: message``, in lines of at most 80
-  characters, without the path of the file that issued them and its source line.
-  They are still ``UserWarning``\ s (of the subclass ``ASteCAWarning``), so they can
-  be filtered as before; the format of other packages' warnings is not changed
-- ``numba`` (optional) is used if installed, to compile the most demanding functions.
-  Speed compared to v0.7.0:
+- The ``N_points`` argument of ``Isochrones`` was removed (**breaking change**):
+  PARSEC and BASTI isochrones always use 2000 points, as before. Grids whose
+  metallicities do not share the same ages (e.g.: BaSTI) can now be loaded, with more
+  checks and warnings
+- The ``column_names`` argument of ``Isochrones`` was removed (**breaking change**):
+  the column names of each isochrone service are defined internally
 
-  - Generation of synthetic clusters: ~2-5X faster with ``numba`` (largest for
-    clusters with few stars; up to ~1.3X more with ``batch=True``), and ~15-20%
-    slower without it when ``DR>0`` (similar speed for clusters of a few hundred
-    stars, and for ``DR=0``). The difference comes from drawing the differential
-    reddening for each synthetic star (see above), which evaluates the extinction
-    law once per star instead of once per isochrone point
-  - Likelihood evaluation: ~5-9X faster with ``numba``, same speed without
-  - Instantiating and calibrating ``Synthetic``: ~4-10X faster (no IMF sample is
-    drawn, see the ``max_mass`` entry below), with or without ``numba``
-  - Faster isochrone loading (~7X) and ``Membership.fastmp()`` (~30%), with or
-    without ``numba``
+**Cluster properties**
 
-- Added the ``Sampler`` class, which estimates the fundamental parameters with
-  Sequential Monte Carlo and persistent sampling (adapted from pocoMC, without its
-  normalizing flow preconditioning; no extra packages required). It evaluates the particles in batches (generating the
-  synthetic clusters and their likelihoods in a single compiled call with ``numba``,
-  optionally in parallel threads), can select the likelihood temperature from the number of members (``temperature="auto"``), and
-  its ``summary()`` method returns the median, mean, standard deviation, and 16th and
-  84th percentiles of each fitted parameter, the fraction of the posterior close to
-  the limits of each prior (``edge_low, edge_high``), and diagnostics of the run
-  (``diagnostics`` key: effective sample size ``ess``, the effective sample size of
-  the distinct samples ``ess_unique``, the MCMC acceptance rate ``accept`` and number
-  of ``steps`` of the last iteration, and the fraction of likelihood evaluations with
-  no overlap between the synthetic and observed clusters ``no_overlap_frac``). All
-  its values are dictionaries. Its random seed is inherited from the ``Synthetic`` object, so a
-  single ``seed`` makes the whole fit reproducible
+- ``Synthetic.get_models()``, ``stellar_parameters()`` and ``cluster_masses()`` were
+  merged into ``Synthetic.derive_properties()`` (**breaking change**), which returns
+  the per-star (``stars`` key) and cluster (``cluster`` key) values. Masses are given
+  as ``(median, 16th, 84th)`` percentiles; new total binary fraction (``binar_fr``)
+  and number of BSSs (``N_bss``). Parameters are sampled from normal distributions
+  truncated to their valid ranges or, if a ``Sampler`` object is given instead of the
+  parameters, drawn from its posterior, which keeps the correlations between them.
+  Without coordinates or an explicit ``rho_amb``, ``M_init, M_evol, M_dyn`` are
+  ``nan`` (with a warning) instead of raising an error
+- Per-star values: ``m1, m2`` (and ``_std``) renamed to ``mass_single, mass_binar``
+  (**breaking change**); new ``single_prob`` and BSS masses ``mass_bss``, from the
+  isochrones with ``log(age)<=7`` and the metallicity closest to that of each sampled
+  model (``isochs_young_path`` argument: path to these isochrones, only required if
+  the main ones do not contain these ages). The three probabilities are the fractions of the
+  sampled models that classify the star as a BSS (in their BSS region), a binary or
+  a single system, so they add up to ``1``, and the masses take the photometric
+  uncertainties into account. The BSS masses use the same sampled models as the rest
+  of the properties (one young isochrone per model), which reduces their scatter
+  between seeds (from ~7% to ~1%)
+- BSS region: new turn-off finder (the previous one stopped ~1 mag too faint for
+  ``log(age)`` 7-9.5), located on the isochrone at ``Av + f_5 * DR`` instead of
+  ``DR=0`` (e.g.: trumpler5: 14 -> 42 BSSs), and defined by a single point. A manual
+  ``turn_off`` can be given; the points used are stored in ``turn_off_points``
+- ``M_actual`` is the exact present-day mass of the simulated cluster, instead of an
+  extrapolation (differences of -4% to +6%). The ``mu_ev`` polynomials are
+  interpolated in ``log10(Z)`` instead of using the closest metallicity
+- If no parameter varies (``params_std`` empty or all zeros, and no ``turn_off`` or
+  one with zero STDDEVs), ``derive_properties()`` generates a single synthetic cluster
+  and shows a warning: the ``N_models`` clusters would be identical, since they share
+  the random values of ``calibrate()``. No uncertainties are estimated in this case
+  (except ``mass_bss_std``), and with ``return_arrays=True`` the arrays have length 1
 
-- Added the ``batch`` argument to ``Synthetic.generate()``, to generate many synthetic
-  clusters in a single call, with identical results to generating each model
-  separately. With ``numba`` the whole batch is generated in one compiled call, e.g.: for
-  samplers that evaluate many models at once. Without ``numba`` there is no speedup
+**Other changes**
 
+- Stricter validation (``ValueError``): negative ``bf_min, bf_amp, Av, DR, dm``,
+  ``Rv<=0``, ``nan`` values, unknown parameter names (also in the ``Sampler`` priors
+  and in ``derive_properties()``, whose STDDEVs must be finite and ``>=0``),
+  invalid ``color_idx`` or ``rho_amb``, ``Sampler`` priors narrower than ``1e-8``
+  times the largest absolute value of their limits (effectively fixed parameters). ``Synthetic(def_params=...)`` can now include
+  only some of the parameters
+- With the isochrones loaded as ``[Fe/H]`` (``Synthetic(z_to_FeH=...)``) the default
+  metallicity of ``Synthetic`` is ``met=0.0`` (solar), instead of the ``z`` value
+  ``0.0152`` read as ``[Fe/H]=0.0152``
 - The internal data of ``Synthetic`` was moved out of its attributes (**breaking
-  change** for code that reads them): ``theor_tracks, met_age_dict, met_tol, age_tol,
-  m_ini_idx, ext_coefs, rand_floats`` are now held by a single object built when
-  ``Synthetic`` is instantiated, and the data stored by ``Synthetic.calibrate()``
-  (``max_mag_syn_obs, N_stars_obs, err_dist_obs, cluster_mag, cluster_colors,
-  cluster_ra, cluster_dec``) by a second one. The ``max_mass, st_dist_mass,
-  st_dist_mass_ordered`` attributes (IMF sample, see the ``max_mass`` entry below) and
-  the ``sampled_models, sampled_synthcls`` attributes (stored by the removed
-  ``Synthetic.get_models()``) no longer exist. Both the single and the batched
-  generation of synthetic clusters (and the likelihood used by ``Sampler``) read their
-  data from these objects. If ``Synthetic.calibrate()`` fails, the object is left
-  unchanged (before, it could be left partially calibrated)
-- The parameters of single and batched synthetic clusters are now validated by the
-  same function, so ``Synthetic.generate()`` accepts and rejects the same values
-  with ``batch=True`` and ``batch=False``. With ``batch=False``, an unrecognized
-  parameter name (e.g.: a typo such as ``Avv``) now raises a ``ValueError`` instead
-  of being silently ignored, and a ``nan`` value of any parameter is rejected in
-  both modes (before, it was rejected for ``met, loga`` only). The limits of the priors
-  given to ``Sampler`` are validated by the same function (unknown names,
-  isochrones' ranges, negative values, ``Rv > 0``), so the same priors are
-  accepted as before but the error messages changed, e.g.:
-  ``Invalid 'priors': Parameter met=0.00900 outside isochrone range [0.01, 0.03]``
-- ``Sampler`` generates its synthetic clusters and likelihoods through the same
-  engine used by ``Synthetic.generate(batch=True)``, which selects the compiled
-  (``numba``) or pure Python implementation once. It keeps the observed cluster
-  that the ``Synthetic`` object was calibrated with when the ``Sampler`` was
-  created: calling ``Synthetic.calibrate()`` again does not affect an existing
-  ``Sampler``
-- With ``numba`` installed, single synthetic clusters are also generated by the
-  compiled function used for batches (including the isochrone and the data for the
-  mass estimates, used by ``Synthetic.cluster_properties()``,
-  ``Synthetic.get_isochrone()`` and ``Synthetic.cmd_overlap()``), so there is a
-  single implementation of the synthetic clusters when ``numba`` is available; the
-  Python implementation is used without ``numba``
-- Results are identical with and without ``numba`` for a given seed (synthetic
-  clusters, log-likelihoods and ``Synthetic.cmd_overlap()``)
-- ``Synthetic(def_params=...)`` can now include only some of the parameters, the
-  others take the built-in default values (before, a missing parameter made every
-  call that relied on it fail with a ``KeyError``). Unknown names raise a
-  ``ValueError``, and invalid default values (including the built-in ones, e.g.: a
-  metallicity outside the isochrones' range) are reported with a warning that uses
-  the same message as when generating a synthetic cluster
-- Fixed: ``Synthetic.cluster_properties()`` failed with a ``scipy`` "Domain error"
-  when the isochrones have a single metallicity (or age) and a non-zero STDDEV was
-  given for it. The parameter now takes the value of the isochrones in all the
-  sampled models
+  change** for code that reads them). A failed ``calibrate()`` leaves the object
+  unchanged, and it counts only the stars with valid photometry
+- The ``Membership`` class was removed (**breaking change**): its ``fastmp()`` and
+  ``select_members()`` methods are now methods of ``Cluster``, with ``fastmp()``
+  renamed to ``membership_probabilities()`` (it still runs the fastMP algorithm),
+  i.e.: ``my_field.membership_probabilities()`` instead of
+  ``my_field.membership.fastmp()`` (or ``asteca.Membership(my_field).fastmp()``)
+- The ``Membership.bayesian()`` method and its ``bayesian_da`` module were removed
+  (**breaking change**); use ``Cluster.membership_probabilities()``
+- ``Cluster.membership_probabilities()``: new ``mag_correct`` argument, to remove the
+  bias towards bright stars
+- ``Cluster``: new ``star_id`` argument; UCC radial velocities renamed to
+  ``Rad_v, e_Rad_v`` (**breaking change**); both are saved by ``to_csv()``. The
+  ``N_clust_min, N_clust_max`` arguments moved from ``Cluster`` to
+  ``Cluster.get_nmembers()``, the only method that uses them (**breaking change**)
+- ``pandas`` and ``pyarrow`` are now required dependencies, and ``fast-histogram`` is
+  no longer used
+- The documentation moved to https://asteca.github.io/
+- New ``show_errors`` argument of ``Synthetic.generate()``; warning for ``GAIADR3``
+  with ``Rv`` different from ``3.1``; shorter warning messages
+- New tutorials cover fitting with ``Sampler``, fitting with pyABC and emcee,
+  and comparing the goodness of fit of all three solutions
 
-- The masses of the synthetic stars are drawn, for each model, from the IMF
-  restricted to the mass range of the isochrone points brighter than the maximum
-  magnitude, instead of taken from an IMF sample of fixed total mass (``max_mass``)
-  drawn when the ``Synthetic`` object was created. Stars outside of that range can
-  never be observed, so the synthetic stars follow the same distribution, but a
-  synthetic cluster no longer runs out of stars: the mass required per observed star
-  depends on the model, and for clusters observed only down to near the turn-off
-  (old, metal rich or distant ones) the IMF sample could not supply enough stars for
-  the models close to them, which biased their fits. E.g. ``ngc6791`` (UCC members,
-  ``3987`` stars, ``~11 Msun`` of IMF per observed star) was fitted with
-  ``loga=9.5``, ``met=0.005`` with the default IMF sample instead of ``loga=9.9``,
-  ``met=0.032`` (``logz`` ``-178`` vs ``-84``). The ``max_mass`` argument of
-  ``Synthetic`` was removed (**breaking change**). The IMF is tabulated when the object
-  is created (no sampling, ``~60 MB`` instead of ``~0.5 GB`` or more for the IMF
-  samples), and the random values of the candidate stars (``20`` per observed star,
-  with a separate window for each grid node of the isochrones) are drawn by
-  ``Synthetic.calibrate()``, so the results for a cluster do not depend on the
-  clusters calibrated before. Without calibration, ``Synthetic.generate()`` returns
-  exactly ``N_stars`` stars (previously at most the size of the IMF sample, ~15000
-  stars), and shows a warning above ``10^6`` stars (``~0.2 GB`` of memory per
-  million). Results are not identical to previous versions for the same ``seed``
-- ``M_actual`` is now the exact present-day mass of the simulated cluster whose
-  observable part is each synthetic cluster: the candidate stars up to the last one
-  kept, plus the alive stars of the IMF outside of their mass range that they
-  represent (integrated over the IMF), and their companions (the actual ones for the
-  synthetic stars, the expected ones for the rest). Previously ``M_phot`` was extrapolated from the observed
-  mass with the IMF mass ratio below/above the smallest synthetic mass, taken from a
-  random IMF sample. That ignored the stars near the magnitude limit lost to
-  differential reddening (or only observed when brightened by a companion), and
-  scaled the companions of unobserved low mass stars with the binary fraction of the
-  observed ones. On a mock (782 stars) the previous values differed from the new ones
-  by ``-4%`` to ``+6%``
-- Fixed: the fraction of the initial mass left after the stellar evolution mass loss
-  (``mu_ev``, Lamers et al. 2010 polynomials) was larger than ``1`` for young, metal
-  poor clusters (up to ``1.054`` for ``Z=0.0004, log(age)=6``). The evolutionary
-  and dynamical masses were then set to zero and ``M_init`` to ``M_actual``. It is now
-  clipped to ``1``; the effect on the masses is below 1%
-- The coefficients of the ``mu_ev`` polynomials are now interpolated in ``log10(Z)``
-  between the five tabulated metallicities, instead of taking those of the closest one
-  in linear ``Z``. This removes the jumps between metallicities (e.g.: ``Z=0.0059`` vs
-  ``Z=0.0061``) and the use of the ``Z=0.02`` values for solar metallicity
-  (``Z=0.0152``). A warning is shown for metallicities outside of the
-  ``0.0004 <= Z <= 0.02`` range, where the closest values are used
-- Fixed: the cluster center used to estimate the ambient density (when no ``rho_amb``
-  or ``radec_c`` is given) was the plain median of the observed RA values, wrong for
-  clusters crossing ``RA=0``. The median is now taken relative to the circular mean
-- ``Synthetic.cluster_properties()`` now raises an error if ``rho_amb`` is not a
-  finite value larger than zero (it previously returned ``nan`` or wrong masses)
-- Fixed: ``Synthetic.cluster_masses()`` returned the median of ``M_actual`` as its
-  uncertainty (instead of its STDDEV)
-- Fixed: ``stage=9`` points were not being removed from PARSEC isochrones
-- Fixed: ``Membership.fastmp()`` used the same random draw to resample ``pmRA``,
-  ``pmDE``, and ``plx``; they are now resampled independently. The number of stars
-  with ``P>=0.5`` now matches ``N_cluster`` (before: ~4% larger). Results for a
-  fixed seed differ from previous versions
-- Fixed: the differential reddening was ignored (``DR=0`` was used) in the synthetic
-  clusters generated together with their isochrone, i.e.: those used by
-  ``Synthetic.get_models()``, and thus by ``Synthetic.stellar_parameters()`` and
-  ``Synthetic.cluster_masses()``. The isochrone itself is still generated with
-  ``DR=0``
-- Fixed: the BSSs masses were overestimated when two colors were used with the
-  ``CCMO`` extinction law (the extinction of the second color was added to the masses)
-- Fixed: ``Synthetic.stellar_parameters()`` never returned for clusters with fewer
-  than 5 stars with a valid magnitude
-- Fixed: ``Membership.bayesian()`` used a single star (repeated) as the cluster
-  members when ``N_cluster`` was larger than or equal to the number of stars in the
-  cluster region; all of them are now used
-- Fixed: ``Membership.bayesian()`` always reported that convergence was reached, even
-  when the maximum number of runs was reached
-- Fixed: ``Synthetic.get_isochrone()`` raised an error when the synthetic cluster for
-  the given parameters was empty; a warning is now shown and the full isochrone is
-  returned
-- Fixed: secondary stars with masses below the isochrone's minimum mass were assigned
-  the photometry of the lowest mass star in the isochrone. They now add no flux to the
-  binary system
-- Fixed: the ``fisher_stepped, fisher_peaked, raghavan`` mass-ratio distributions
-  (``gamma`` argument of ``Synthetic``) assigned the weight of each histogram bin to a
-  single ``q`` value, including ``q=0`` (binaries with no secondary star) and ``q=1``.
-  The mass ratios are now sampled within the bins, in the range ``(0, 1]``
-- Fixed: ``Synthetic.get_models()`` modified the ``model_std`` dictionary passed by
-  the user
-- Fixed: the check for isochrones with different numbers of points after the
-  interpolation never raised an error
-- Fixed: loading an isochrones grid whose metallicities do not share the same ages
-  (e.g.: BaSTI, where the maximum age depends on the metallicity) raised an
-  ``IndexError``. Only the ages present in all the metallicities are now kept, and a
-  warning shows how many isochrones were discarded
-- Documentation: the tutorial with the pocoMC sampler was replaced by one with the
-  emcee MCMC sampler and a user-defined likelihood (the pocoMC notebook is kept in the
-  repository, marked as deprecated; ``asteca.Sampler`` is adapted from pocoMC). The
-  goodness of fit tutorial compares the results of the three fitting tutorials. All
-  the tutorial plots now share a common style
+**Fixes**
+
+The entries that refer to ``get_models()``, ``stellar_parameters()`` and
+``cluster_masses()`` describe bugs of these methods, now merged into
+``Synthetic.derive_properties()``.
+
+- ``Synthetic.derive_properties()`` could hang if the turn-off point of a sampled
+  model could not be located (no isochrone points below its maximum mass); that model
+  now has no BSS region
+- ``Synthetic.get_models()`` ignored the differential reddening (affecting
+  ``stellar_parameters()`` and ``cluster_masses()``)
+- The fastMP algorithm (``Cluster.membership_probabilities()``) used the same random
+  draw for ``pmRA, pmDE, plx`` (~4% too many stars with ``P>=0.5``)
+- BSS masses were overestimated with two colors and the ``CCMO`` extinction law
+- BSS masses ignored the differential reddening (young isochrones at the minimum
+  absorption ``Av``), which biased them low by ~0.07 dex per mag of ``DR``
+  (``foreground``; ~0.05 dex for ``internal``) on mocks. Each realization now uses an
+  absorption ``Av + f * DR``, with ``f`` drawn from the ``DR_distribution`` model
+  (at least 100 realizations if ``DR>0``), so ``mass_bss_std`` includes the
+  extinction spread (1-sigma coverage ~0.67 on mocks, previously ~0)
+- ``Cluster.get_nmembers()`` overestimated the number of members for non-rectangular
+  (e.g.: circular) frames with the ``ripley`` algorithm, as Ripley's K-function made
+  field stars look clustered. Stars outside of the largest rectangle inscribed in the
+  frame are now dropped (with a warning if more than 25% of them are)
+- Secondaries below the isochrone's minimum mass received the photometry of its
+  lowest mass star; the ``fisher_stepped, fisher_peaked, raghavan`` distributions
+  only produced the bin values of ``q`` (including ``q=0`` and ``q=1``)
+- ``cluster_masses()`` returned the median of ``M_actual`` as its uncertainty;
+  ``mu_ev`` exceeded ``1`` for young metal poor clusters; the ambient density center
+  was wrong for clusters crossing ``RA=0``; ``scipy`` domain error for grids with a
+  single metallicity or age
+- ``stellar_parameters()`` never returned with fewer than 5 valid stars;
+  ``get_isochrone()`` failed for empty synthetic clusters; ``get_models()`` modified
+  the ``model_std`` dictionary; PARSEC ``stage=9`` points were not removed; the check
+  for isochrones with different numbers of points never raised an error
+- ``Isochrones``: PARSEC files of different photometric systems could not be combined
+  (``no field of name ...`` error). The (metallicity, age) points not present in all
+  the photometric systems are now dropped (with a warning), files with none of the
+  requested filters are skipped (with a warning), and a filter not found in any file
+  raises an error. Files inside hidden folders were loaded (except at the first
+  level), and ``isochs_path="."`` skipped the files at the top level
 
 
 
@@ -506,10 +439,10 @@ Bad build (missing ``pandas`` dependency)
 `[v0.5.7] <https://github.com/asteca/asteca/releases/tag/v0.5.7>`__ - 2024-07-31
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
-- Faster (and cleaner) :py:meth:`asteca.membership.Membership.fastmp` and
-  :py:meth:`asteca.membership.Membership.bayesian`
+- Faster (and cleaner) ``asteca.membership.Membership.fastmp`` and
+  ``asteca.membership.Membership.bayesian``
 - Change the normalization constant used in ``fastmp`` (from 2*median to IQR)
-- Add ``kde_2d`` method to :py:meth:`asteca.cluster.Cluster.get_center`
+- Add ``kde_2d`` method to ``asteca.cluster.Cluster.get_center``
 - Fix ``knn_5d`` method to better handle large frames
 - Minor fixes to center and total masses estimation
 
@@ -526,16 +459,16 @@ Bad build (missing ``pandas`` dependency)
 `[v0.5.5] <https://github.com/asteca/asteca/releases/tag/v0.5.5>`__ - 2024-06-21
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
-- Add :py:meth:`asteca.membership.Membership.bayesian` method decontamination algorithm
+- Add ``asteca.membership.Membership.bayesian`` method decontamination algorithm
 - Move plot functions to its own module
 - Removed ``masses_binary_probs`` method from the
-  :py:class:`asteca.synthetic.Synthetic` class
-  and added the methods: :py:meth:`asteca.synthetic.Synthetic.get_models`,
-  :py:meth:`asteca.synthetic.Synthetic.stellar_masses`,
-  :py:meth:`asteca.synthetic.Synthetic.binary_fraction`,
-  :py:meth:`asteca.synthetic.Synthetic.cluster_masses`, to estimate individual masses,
+  ``asteca.synthetic.Synthetic`` class
+  and added the methods: ``asteca.synthetic.Synthetic.get_models``,
+  ``asteca.synthetic.Synthetic.stellar_masses``,
+  ``asteca.synthetic.Synthetic.binary_fraction``,
+  ``asteca.synthetic.Synthetic.cluster_masses``, to estimate individual masses,
   total binarity fraction, and total masses
-- Added the :py:meth:`asteca.cluster.Cluster.get_nmembers` method to estimate the
+- Added the ``asteca.cluster.Cluster.get_nmembers`` method to estimate the
   number of members for a cluster embedded in a field.
 
 
@@ -550,25 +483,25 @@ Bad build (missing ``pandas`` dependency)
 `[v0.5.3] <https://github.com/asteca/asteca/releases/tag/v0.5.3>`__ - 2024-05-26
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
-- Added the :py:meth:`asteca.membership.Membership.fastmp` method
-- Added the :py:meth:`asteca.cluster.Cluster.get_center` method
+- Added the ``asteca.membership.Membership.fastmp`` method
+- Added the ``asteca.cluster.Cluster.get_center`` method
 
 
 
 `[v0.5.2] <https://github.com/asteca/asteca/releases/tag/v0.5.2>`__ - 2024-05-07
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
-- Re-wrote isochrones reading module. See :ref:`isochrones_module`.
+- Re-wrote isochrones reading module.
 - Added `Gaia (E)DR3 extinction law <https://www.cosmos.esa.int/web/gaia/edr3-extinction-law>`_.
   See :ref:`synthetic_module`.
 - Downgrade requirements to ``python=3.10`` to allow running in default Google Colab
 - Fixed wrong masses and binary probabilities being assigned to stars with missing
   photometric data
-- Fixed bug in :class:`likelihood` when two colors were defined
-- Move ``z_to_FeH`` argument from :class:`synthetic` to :class:`isochrones`
-- Remove ``min_max()`` method from :class:`synthetic`, values are now shown when
-  instantiating an :class:`isochrones` class
-- Allow plotting two colors in :class:`cluster` and :class:`synthetic` plotting modules
+- Fixed bug in ``likelihood`` when two colors were defined
+- Move ``z_to_FeH`` argument from ``synthetic`` to ``isochrones``
+- Remove ``min_max()`` method from ``synthetic``, values are now shown when
+  instantiating an ``isochrones`` class
+- Allow plotting two colors in ``cluster`` and ``synthetic`` plotting modules
 
 
 
@@ -1428,7 +1361,7 @@ version of the ``params_input.dat`` file)
    `#86 <https://github.com/asteca/asteca/issues/86>`__.
 -  Metallicity and age now take steps in the GA.
 -  Add
-   `checker <https://github.com/Gabriel-p/asteca/blob/master/functions/checker.py>`__
+   `checker <https://github.com/asteca/ASteCA/blob/v4.0.0-beta/functions/checker.py>`__
    function to make sure certain parameters are set correctly before
    running.
 -  Number of points in ``get_radius`` increased 20% –> 25% of `the

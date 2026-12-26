@@ -8,6 +8,11 @@ types of analyses, e.g.: analyzing the structure of the cluster, estimating the
 cluster's membership probabilities, generating synthetic clusters,
 and estimating a cluster's fundamental parameters.
 
+To run the notebooks locally, keep the repository's ``docs/contents/notebooks``
+and ``docs/_static`` directories in their original locations. The notebooks use
+relative paths to load the example data, isochrones and plot style. Install
+``matplotlib`` for plotting and ``corner`` for the fitting tutorials.
+
 .. toctree::
    :titlesonly:
 
@@ -27,7 +32,7 @@ currently require manual input or external estimation.
 
 The :ref:`membership_ntbk` notebook serves as a practical guide to applying the
 :py:meth:`asteca.Cluster.membership_probabilities` membership probability estimation method. It
-highlights its data requirements (proper motions and parallax) and the necessary
+highlights its data requirements (sky positions, proper motions and parallax) and the necessary
 preliminary parameter estimations (center and ``N_cluster``), concluding with the
 selection of the most likely members and a plot of their membership probabilities.
 
@@ -37,15 +42,11 @@ clusters via the :py:meth:`asteca.Synthetic.generate` method using specified fun
 parameters. Optionally, the generator can be calibrated with observed cluster data using
 the :py:meth:`asteca.Synthetic.calibrate` method to enhance realism in terms of star count, magnitude limits, and errors. The process culminates in visualizing the resulting synthetic Color-Magnitude Diagrams (CMDs), often distinguishing stellar systems and overlaying the underlying isochrone obtained with the :py:meth:`asteca.Synthetic.get_isochrone` method.
 
-The :ref:`paramfit_section` section contains three notebooks that provide a
-step-by-step guide to estimating the fundamental parameters of a stellar cluster,
-with the :py:class:`asteca.Sampler` class (adapted from the `pocoMC`_ library), with
-a user-defined distance combined with the `pyABC`_ library, and with a user-defined
-likelihood combined with the `emcee`_ library. They show how to set up the fitting
-process, run it, and extract the final parameter estimates (medians and standard
-deviations). A fourth notebook shows how to assess the
-goodness of fit (CMD overlap) of the fitted synthetic clusters, comparing the results
-of the three fitting notebooks, with comparison Color-Magnitude Diagrams (CMDs).
+The :ref:`paramfit_section` section contains three notebooks. The first fits a
+cluster with :py:class:`asteca.Sampler` (adapted from `pocoMC`_). The second fits
+the same cluster with a user-defined distance in `pyABC`_ and a user-defined
+likelihood in `emcee`_. The third compares all three fits using CMD overlap and
+plots the synthetic CMDs alongside the observed one.
 
 
 The :ref:`post_process_ntbk` notebook shows how to apply the

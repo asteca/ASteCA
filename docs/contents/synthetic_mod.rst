@@ -164,7 +164,7 @@ color or colors, and the primary and secondary masses in :math:`M_\odot`. The
 secondary mass is ``NaN`` for single stars. With two colors, the second color
 occupies the third row, before the masses. 
 
-Use the same parameter dictionaries with :py:meth:`asteca.Synthetic.get_isochrone`
+Pass the same ``params`` dictionary to :py:meth:`asteca.Synthetic.get_isochrone`
 to overlay the single-star sequence on each CMD.
 
 .. code-block:: python
@@ -249,8 +249,8 @@ with :py:class:`asteca.Sampler`:
       - 0.087
       - 0.0
 
-Each synthetic cluster (blue) has the same number of stars as the observed cluster
-(grey), the same faint limit and the observed uncertainties.
+Each synthetic cluster (blue) matches the number of observed stars with valid
+photometry (grey), the faint limit and the observed uncertainties.
 The orange line is the isochrone; for Collinder 261 (``DR=1.197``) it marks the least
 extincted edge of the cluster. The stars bluer
 than the turnoff of NGC 2682 are blue stragglers, which are not part of the synthetic
@@ -278,8 +278,8 @@ You can vary any combination of parameters. Values at the same index define
 one model, so all varying parameters must have the same length. Scalars and
 one-element arrays or sequences are shared across models.
 
-The three clusters of the :ref:`ref_generate_synth` section can thus be generated with a
-single call:
+To reproduce the three clusters in :ref:`ref_basic_generation` with a single
+call, run this example **before** calling :py:meth:`asteca.Synthetic.calibrate`.
 
 .. code-block:: python
 
@@ -299,7 +299,7 @@ with the number of stars then set by the observed cluster.
 
 ``N_stars`` must be a single integer shared by all models in the batch; a list or
 array raises a ``TypeError``. To generate clusters with different numbers of stars,
-call ``generate()`` once per mode (see :ref:`ref_basic_generation`).
+call ``generate()`` once per model (see :ref:`ref_basic_generation`).
 
 
 .. important::
@@ -365,30 +365,30 @@ observed cluster. After a fit (see :ref:`synthetic_fit`), pass the ``sampler`` o
     stellar_data = props["stars"]
     cluster_data = props["cluster"]
 
-For estimates from another source (e.g. the literature), pass a dictionary of
-fundamental parameters and another of their standard deviations. Parameters absent
-from ``model`` take their default values, and those absent from ``model_std`` are held
-fixed:
+For estimates from another source (e.g. the literature), pass the fundamental
+parameters in ``params`` and their standard deviations in ``params_std``.
+Parameters omitted from ``params`` take their default values. Those omitted from
+``params_std`` are held fixed.
 
 .. code-block:: python
 
     # Estimate properties from a literature model
-    model = {"loga": 8.5, "dm": 10.2, "Av": 0.6}
-    model_std = {"loga": 0.1, "dm": 0.1, "Av": 0.05}
-    props = synthcl.derive_properties(model, model_std)
+    params = {"loga": 8.5, "dm": 10.2, "Av": 0.6}
+    params_std = {"loga": 0.1, "dm": 0.1, "Av": 0.05}
+    props = synthcl.derive_properties(params, params_std)
 
 In both cases the method generates ``N_models`` synthetic clusters and uses them to
 estimate stellar and cluster properties. All the synthetic clusters share the random
 values set by :py:meth:`calibrate() <asteca.Synthetic.calibrate>`, so the spread of
 the properties reflects the uncertainty in the fundamental parameters, not that of the
-random realization. If no parameter varies (``model_std`` empty or all zeros, e.g. for
-a literature model without uncertainties) the synthetic clusters would be identical:
-a single one is generated, with a warning, and no uncertainties are estimated. The result is a dictionary with two entries 
-(``props``) as shown above:
+random realization. If ``params_std`` is empty or all zeros and the turn-off
+point has no supplied uncertainty, the method generates just one cluster and
+issues a warning. The result has two entries.
 
 - ``props["stars"]`` contains arrays of stellar properties for each observed star
   (see :ref:`stellar_data`)
-- ``props["cluster"]`` contains arrays of cluster properties (see :ref:`cluster_data`)
+- ``props["cluster"]`` contains summaries of :ref:`cluster_data` by default, or
+  one array per property with ``return_arrays=True``
 
 See :ref:`post_process_ntbk` for a worked example.
 
@@ -451,11 +451,12 @@ and 84th percentiles, in that order, across the retained models.
 * ``M_obs`` and ``M_phot``: total masses of the observable and unobserved
   systems, respectively.
 * ``M_evol`` and ``M_dyn``: masses lost through stellar evolution
-  and dynamical effects are . 
+  and dynamical effects, respectively.
 * ``M_actual``: present-day mass of the cluster (equals ``M_obs + M_phot``).
 * ``M_init``: total initial mass (equals ``M_actual + M_evol + M_dyn``).
 
-All :ref:`cluster masses <cluster_mass>` are in :math:`M_\odot`.
+All :ref:`cluster masses <cluster_mass>` are in :math:`M_\odot`. The mass
+identities hold for each model. The separately computed medians need not add up.
 
 The figure below shows an example of the mass budget of an open cluster (NGC 2682). The
 actual mass :math:`M_a` holds about 17% of the initial mass :math:`M_i`, and the
@@ -867,8 +868,9 @@ Blue straggler identification
 
 The
 :py:meth:`Synthetic.derive_properties() <asteca.Synthetic.derive_properties>`
-method identifies blue straggler candidates (BSS) in the CMD. A star must be brighter
-than the turn-off magnitude and bluer than the color limit shown below.
+method identifies blue straggler candidates (BSS) in the CMD. By default,
+a star must be brighter than the turn-off magnitude and bluer than the color
+limit shown below.
 
 .. math::
 
@@ -892,7 +894,9 @@ figure below, gives its ``bss_prob``.
     :align: center
 
 To supply a manual turn-off point, set
-``turn_off=(color, magnitude, stddev_color, stddev_magnitude)``.
+``turn_off=(color, magnitude, stddev_color, stddev_magnitude)``. In this case
+each model uses the sampled turn-off color directly as the color limit, without
+the percentile cut or the 0.05 mag offset.
 
 Given their position in the CMD, BSSs masses (``mass_bss``) must be estimated using
 **young** isochrones. **ASteCA** uses the isochrones of the
@@ -1148,4 +1152,4 @@ effects) which we estimate simply inverting Eq :eq:`eq_Mi1` as:
 .. _Fisher et al. (2005, Table 3): https://doi.org/10.1111/j.1365-2966.2005.09193.x
 .. _Raghavan et al. (2010, Fig. 16, left): https://doi.org/10.1088/0067-0049/190/1/1
 .. _Offner et al. (2023, Fig 1 and Table 1):
- .. https://ui.adsabs.harvard.edu/abs/2023ASPC..534..275O
+   https://ui.adsabs.harvard.edu/abs/2023ASPC..534..275O

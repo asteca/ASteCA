@@ -71,7 +71,7 @@ autosummary_context = {
             "generate",
             "derive_properties",
             "get_isochrone",
-            "cmd_overlap",
+            "goodness_of_fit",
         ],
     }
 }

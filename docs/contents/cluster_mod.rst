@@ -33,6 +33,9 @@ The user simply passes the selected cluster's name along with the already loaded
 
 .. code-block:: python
 
+    import asteca
+    import pandas as pd
+
     # Load the UCC's members data file
     UCC_members = pd.read_parquet("UCC_members.parquet")
 
@@ -40,13 +43,13 @@ The user simply passes the selected cluster's name along with the already loaded
     cl_name = "blanco 1"
 
     # Create a Cluster object from the UCC's members data file
-    my_cluster = asteca.Cluster(
+    my_members = asteca.Cluster(
         cluster_name=cl_name,
         UCC_members_file=UCC_members
     )
 
 Loading a cluster's data from the UCC's members file stores as attributes of
-the resulting ``my_cluster`` object all the available Gaia data for that
+the resulting ``my_members`` object all the available Gaia data for that
 cluster. This includes the six dimensions of its phase space vector
 (positions and velocities) as well as its photometry in the Gaia bands, and the
 membership probability values for each star. The Gaia data stored in these attributes
@@ -111,6 +114,10 @@ To generate a :py:class:`asteca.Cluster` object the user must load the file as:
     my_field = asteca.Cluster(
         ra=df["RA_ICRS"],
         dec=df["DE_ICRS"],
+        mag=df["Gmag"],
+        e_mag=df["e_Gmag"],
+        color=df["BP-RP"],
+        e_color=df["e_BP-RP"],
         pmra=df["pmRA"],
         pmde=df["pmDE"],
         plx=df["Plx"],
@@ -295,7 +302,7 @@ estimated with the :py:meth:`membership_probabilities()
 This method applies the **fastMP** algorithm, described in detail in the
 `article <https://academic.oup.com/mnras/article/526/3/4107/7276628>`__
 where the `Unified Cluster Catalogue (UCC) <https://ucc.ar/>`__ was introduced. It
-requires proper motions, and parallax data dimensions stored in the
+requires sky positions, proper motions and parallaxes stored in the
 :py:class:`Cluster <asteca.Cluster>` object, along with approximate center values
 ``radec_c, pms_c, plx_c`` (see :ref:`structure`), and the estimated number of members
 ``N_cluster`` (see :ref:`nmembers`). Photometric data is not employed to

@@ -39,7 +39,7 @@ def main():
     )
     synthcl.calibrate(cluster)
 
-    # All the parameters fixed (empty 'model_std'): the models differ only in their
+    # All the parameters fixed (empty 'params_std'): the models differ only in their
     # random realization. The young isochrones are used for the BSS masses
     props = synthcl.derive_properties(
         MODEL, {}, isochs_young_path="../isochrones/parsec_young"

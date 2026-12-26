@@ -3,7 +3,7 @@
 Installation
 ############
 
-**ASteCA** can be installed locally or in a
+**ASteCA** requires Python 3.12 or later. It can be installed locally or in a
 `Google Colaboratory <https://colab.google/>`_ notebook.
 For a local installation it is recommended to install it in its own environment.
 The commands below install ``asteca[all]``, i.e.: **ASteCA** together with its
@@ -14,7 +14,7 @@ only optional dependency, `Numba`_.
    `Numba`_ is not required but it is **highly** recommended as it makes the package
    considerably faster. If it is not installed, **ASteCA** falls back to equivalent pure
    NumPy functions. To install **ASteCA** without Numba, use  ``asteca`` instead of
-   ``asteca [all]`` in any of the commands below.
+   ``asteca[all]`` in any of the commands below.
 
 
 uv (recommended)
@@ -26,7 +26,7 @@ create a project and add **ASteCA** to it:
 
 .. code-block:: shell
 
-   uv init my_project
+   uv init my_project --python 3.12
    cd my_project
    uv add "asteca[all]"
 

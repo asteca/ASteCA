@@ -311,7 +311,7 @@ if _HAS_NUMBA:
 #     min_stars: int = 30,
 # ) -> None:
 #     """Compare the observed and synthetic stars in a box around the turn-off point
-#     and warn if they differ, see :py:meth:`asteca.Synthetic.cmd_overlap`.
+#     and warn if they differ, see :py:meth:`asteca.Synthetic.goodness_of_fit`.
 
 #     The stars inside the box are compared with the :py:func:`cmd_overlap` statistic
 #     ``D``. A warning is shown if ``D`` is larger than ``sigma_min`` times its
@@ -389,7 +389,7 @@ def cmd_overlap(
     N_min_stars: int = 10,
 ) -> tuple[float, float]:
     """Overlap distance between the observed and synthetic clusters in the CMD
-    (magnitude and first color), see :py:meth:`asteca.Synthetic.cmd_overlap`.
+    (magnitude and first color), see :py:meth:`asteca.Synthetic.goodness_of_fit`.
 
     The sums of the kernel over the pairs of stars are computed exactly (cost
     proportional to the number of pairs) for small clusters, and on a grid (cost

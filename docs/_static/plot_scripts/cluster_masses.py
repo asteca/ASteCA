@@ -44,7 +44,7 @@ def main():
     )
     synthcl.calibrate(cluster)
 
-    # All the parameters fixed (empty 'model_std'), as in 'stellar_props.py'. The
+    # All the parameters fixed (empty 'params_std'), as in 'stellar_props.py'. The
     # random values are shared by the models, so all of them are identical
     props = synthcl.derive_properties(MODEL, {}, radec_c=RADEC_C, return_arrays=True)
     cl = props["cluster"]

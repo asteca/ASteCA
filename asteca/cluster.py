@@ -631,7 +631,7 @@ class Cluster:
     ) -> None:
         """Estimate the number of members for the cluster. Algorithms:
 
-        - ``ripley``: Originally introduced with the ``fastMP`` membership method
+        - ``ripley``: Originally introduced with the **fastMP** membership method
           in `Perren et al.
           (2023) <https://academic.oup.com/mnras/article/526/3/4107/7276628>`__.
           Requires ``(ra, dec, pmra, pmde, plx)`` and their center estimates
@@ -765,8 +765,8 @@ class Cluster:
         stars using the **fastMP** algorithm, described in detail in the
         `article <https://academic.oup.com/mnras/article/526/3/4107/7276628>`__
         where we introduced the `Unified Cluster Catalogue (UCC) <https://ucc.ar/>`__.
-        The following data dimensions are required: ``(pmRA, pmDE, plx)``; photometry
-        is not employed (except for the magnitude if ``mag_correct=True``). Center
+        The required data are ``(ra, dec, pmra, pmde, plx)``. Photometry is used
+        only for the magnitude correction if ``mag_correct=True``. Center
         estimates in ``(RA, DEC)``, as well as ``(pmRA, pmDE)`` and ``plx`` are
         required (see :py:meth:`get_center`), along with the number of members
         ``N_cluster`` (see :py:meth:`get_nmembers`). The estimated probabilities are

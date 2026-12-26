@@ -15,14 +15,14 @@ BEST = {"met": 0.019, "loga": 8.064, "dm": 8.220, "Av": 0.414}
 DM_WRONG = 0.5
 # Distance modulus offsets of the right panel
 DM_OFFSETS = np.linspace(-1, 1, 21)
-# Default kernel widths of Synthetic.cmd_overlap()
+# Default kernel widths of Synthetic.goodness_of_fit()
 H_MAG, H_COL = 0.3, 0.075
 
 
 def main():
     # Same style as the plots in the tutorials
     plt.style.use("../asteca.mplstyle")
-    # Hide the poor match warnings of cmd_overlap()
+    # Hide the poor match warnings of goodness_of_fit()
     warnings.simplefilter("ignore")
 
     synthcl = asteca.Synthetic(
@@ -45,13 +45,13 @@ def main():
     wrong = BEST | {"dm": BEST["dm"] + DM_WRONG}
     cmds = []
     for params in (BEST, wrong):
-        D, D_std = synthcl.cmd_overlap(params)
+        D, D_std = synthcl.goodness_of_fit(params)
         synth = synthcl.generate(params)
         cmds.append((synth[0], synth[1], D, D_std))
 
     # D and D_std versus the distance modulus offset, for the observed cluster
     curve = np.array(
-        [synthcl.cmd_overlap(BEST | {"dm": BEST["dm"] + ddm}) for ddm in DM_OFFSETS]
+        [synthcl.goodness_of_fit(BEST | {"dm": BEST["dm"] + ddm}) for ddm in DM_OFFSETS]
     )
     print(f"D_std range: {curve[:, 1].min():.4f}-{curve[:, 1].max():.4f}")
 
