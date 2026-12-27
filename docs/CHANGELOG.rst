@@ -15,9 +15,8 @@ jump to 0.8.0. Results are not identical to previous versions for the same ``see
 
 **Performance**
 
-- ``numba`` (optional) is used if installed, to compile the most demanding functions
-  (new ``numba`` and ``all`` extras: ``pip install "asteca[all]"``). Results are
-  identical with and without it for a given ``seed``, except for the
+- ``numba`` (optional) is used if installed, to compile the most demanding functions.
+  Results are identical with and without it for a given ``seed``, except for the
   log-likelihoods of ``Sampler``, which differ by ~1e-13 (rounding of the lnGamma
   function). Compared to v0.7.0:
 
