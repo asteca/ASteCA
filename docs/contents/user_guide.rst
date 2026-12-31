@@ -15,10 +15,8 @@ their functionalities:
    :maxdepth: 1
 
    cluster_mod
-   membership_mod
-   isochrones_mod
    synthetic_mod
-   likelihood_mod
+   sampler_mod
 
 
 .. seealso::

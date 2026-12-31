@@ -1,8 +1,10 @@
 import tomllib
 
+from sphinx.pycode import ModuleAnalyzer
+
 # -- Project information -----------------------------------------------------
 project = "ASteCA"
-copyright = "2024, Gabriel I Perren"
+copyright = "2024-2026, Gabriel I Perren"
 author = "Gabriel I Perren"
 
 # 'pyproject.toml' is one dir up
@@ -43,18 +45,68 @@ extensions = [
     "IPython.sphinxext.ipython_console_highlighting",
     "sphinx.ext.mathjax",
     "sphinx_inline_tabs",
-    "sphinx_automodapi.automodapi",
+    "sphinx.ext.autodoc",
+    "sphinx.ext.autosummary",
 ]
 
-#  automodapi
-numpydoc_show_class_members = False
-automodapi_toctreedirnm = "build/api"
+# MyST: render '$...$' and '$$...$$' as math in the notebooks and Markdown files
+myst_enable_extensions = ["dollarmath", "amsmath"]
+
+# autosummary: one page per class, generated into 'build/api' from the
+# '_templates/autosummary/class.rst' template
+templates_path = ["_templates"]
+# Methods listed first, in this order, on a class page (the rest follow alphabetically)
+autosummary_context = {
+    "method_order": {
+        "Cluster": [
+            "get_center",
+            "get_nmembers",
+            "membership_probabilities",
+            "select_members",
+            "to_csv",
+        ],
+        "Sampler": ["run", "summary", "posterior"],
+        "Synthetic": [
+            "calibrate",
+            "generate",
+            "derive_properties",
+            "get_isochrone",
+            "goodness_of_fit",
+        ],
+    }
+}
+
+
+# autodoc shows the signatures of '@overload' stubs instead of the implementation's
+# (e.g. for 'Synthetic.generate'). Hide asteca's stubs from autodoc so each
+# method shows its single implementation signature; type checkers still see them.
+_analyze = ModuleAnalyzer.analyze
+
+
+def _analyze_no_overloads(self: ModuleAnalyzer) -> None:
+    _analyze(self)
+    if self.modname.split(".")[0] == "asteca":
+        self.overloads = {}
+
+
+ModuleAnalyzer.analyze = _analyze_no_overloads
 
 # https://myst-nb.readthedocs.io/en/v0.12.2/use/execute.html
 # nb_execution_mode = "auto"
 nb_execution_mode = "off"
 # nb_execution_excludepatterns = ["*membership"]
 # nb_execution_timeout = -1
+
+# Ignore the output of local builds into 'docs/build/' (otherwise their copies of the
+# notebooks produce duplicate labels). 'build/api' is not excluded: it holds the
+# 'autosummary' pages. Deprecated notebooks, kept in the repository but not built:
+# paramfit_pocomc
+exclude_patterns = [
+    "build/html",
+    "build/doctrees",
+    "build/jupyter_execute",
+    "contents/notebooks/paramfit_pocomc.ipynb",
+]
 
 
 # -- Options for HTML output -------------------------------------------------
@@ -90,4 +142,9 @@ toc_object_entries_show_parents = "hide"
 # so a file named "default.css" will overwrite the builtin "default.css".
 html_static_path = ["_static"]
 html_css_files = ["custom.css"]
-html_js_files = ["umami.js"]
+html_js_files = [
+    "umami.js",
+    # Click-to-zoom for images (https://github.com/francoischalifour/medium-zoom)
+    "https://cdn.jsdelivr.net/npm/medium-zoom@1.1.0/dist/medium-zoom.min.js",
+    "zoom.js",
+]

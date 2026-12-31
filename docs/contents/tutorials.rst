@@ -8,13 +8,18 @@ types of analyses, e.g.: analyzing the structure of the cluster, estimating the
 cluster's membership probabilities, generating synthetic clusters,
 and estimating a cluster's fundamental parameters.
 
+To run the notebooks locally, keep the repository's ``docs/contents/notebooks``
+and ``docs/_static`` directories in their original locations. The notebooks use
+relative paths to load the example data, isochrones and plot style. Install
+``matplotlib`` for plotting and ``corner`` for the fitting tutorials.
+
 .. toctree::
    :titlesonly:
 
    notebooks/structure
    notebooks/membership
    notebooks/synthetic
-   notebooks/paramfit
+   paramfit
    notebooks/post_process
 
 
@@ -26,34 +31,33 @@ currently require manual input or external estimation.
 
 
 The :ref:`membership_ntbk` notebook serves as a practical guide to applying the
-:py:meth:`asteca.Membership.fastmp` and :py:meth:`asteca.Membership.bayesian` membership
-probability estimation methods. It highlights the different data requirements (5D for
-:py:obj:`fastmp`, photometric for :py:obj:`bayesian`) and necessary preliminary parameter
-estimations (center, ``N_cluster``, radius for :py:obj:`bayesian`) for each method,
-concluding with a visual comparison of their results.
+:py:meth:`asteca.Cluster.membership_probabilities` membership probability estimation method. It
+highlights its data requirements (sky positions, proper motions and parallax) and the necessary
+preliminary parameter estimations (center and ``N_cluster``), concluding with the
+selection of the most likely members and a plot of their membership probabilities.
 
 
 The :ref:`synth_ntbk` notebook demonstrates the process of generating synthetic star
 clusters via the :py:meth:`asteca.Synthetic.generate` method using specified fundamental
 parameters. Optionally, the generator can be calibrated with observed cluster data using
-the :py:meth:`asteca.Synthetic.calibrate` method to enhance realism in terms of star count, magnitude limits, and errors. The process culminates in visualizing the resulting synthetic Color-Magnitude Diagrams (CMDs), often distinguishing stellar systems and potentially overlaying the underlying isochrone.
+the :py:meth:`asteca.Synthetic.calibrate` method to enhance realism in terms of star count, magnitude limits, and errors. The process culminates in visualizing the resulting synthetic Color-Magnitude Diagrams (CMDs), often distinguishing stellar systems and overlaying the underlying isochrone obtained with the :py:meth:`asteca.Synthetic.get_isochrone` method.
 
-The :ref:`paramfit_ntbk` notebook provides a step-by-step guide to estimating the
-fundamental parameters of a stellar cluster using **ASteCA** and the `pyABC`_
-library. The tutorial shows how to set up the fitting process, run it, and interpret
-the results, including the final parameter estimates (medians and standard deviations)
-along with ``pyABC``  visualizations and a comparison Color-Magnitude Diagram (CMD).
+The :ref:`paramfit_section` section contains three notebooks. The first fits a
+cluster with :py:class:`asteca.Sampler` (adapted from `pocoMC`_). The second fits
+the same cluster with a user-defined distance in `pyABC`_ and a user-defined
+likelihood in `emcee`_. The third compares all three fits using CMD overlap and
+plots the synthetic CMDs alongside the observed one.
 
 
-The :ref:`post_process_ntbk` notebook shows how to apply the following methods:
-
-- :meth:`asteca.Synthetic.get_models`: sample a set of synthetic clusters
-  with the same parameters as the observed cluster (previously calibrated and fitted)
-- :meth:`asteca.Synthetic.cluster_masses`: determine various associated cluster masses
-  (initial, actual, dynamical, etc.)
-- :meth:`asteca.Synthetic.stellar_parameters`: estimate per-star masses and
-  probabilities of being binary systems and blue straggler star
+The :ref:`post_process_ntbk` notebook shows how to apply the
+:meth:`asteca.Synthetic.derive_properties` method, which samples a set of synthetic
+clusters around the fitted parameters of the observed cluster and uses them to
+estimate per-star masses and probabilities of being binary systems and blue straggler
+stars, the cluster's binary fraction and number of blue stragglers, and various
+associated cluster masses (initial, actual, dynamical, etc.)
 
 
 
 .. _pyABC: https://pyabc.readthedocs.io/
+.. _pocoMC: https://pocomc.readthedocs.io/
+.. _emcee: https://emcee.readthedocs.io/

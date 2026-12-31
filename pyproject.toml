@@ -1,20 +1,37 @@
 [project]
 name = "asteca"
-version = "0.7.0"
+version = "0.8.0"
 description = "Stellar cluster analysis package"
 authors = [
     {name = "Gabriel I Perren", email = "gabrielperren@gmail.com"}
 ]
 readme = "README.md"
-license = "MIT"
+license = "GPL-3.0-only"
 keywords = ["cluster", "astrophysics"]
+classifiers = [
+    "Intended Audience :: Science/Research",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Astronomy",
+]
 requires-python = ">=3.12"
 dependencies = [
     "astropy>=7.2.0",
-    "fast-histogram>=0.14",
     "numpy>=2.4.0",
+    "pandas>=2.3",
+    "pyarrow>=16.0",
     "scipy>=1.17.0"
 ]
+
+[project.optional-dependencies]
+# Compiles the most demanding functions (faster synthetic clusters and likelihood)
+numba = ["numba>=0.64"]
+# All the optional dependencies (only numba)
+all = ["numba>=0.64"]
 
 [tool.pyrefly]
 project-includes = [
@@ -25,7 +42,7 @@ project-includes = [
 [project.urls]
 homepage = "https://asteca.github.io/"
 repository = "https://github.com/asteca/ASteCA"
-documentation = "https://asteca.readthedocs.io/"
+documentation = "https://asteca.github.io/"
 
 [build-system]
 requires = ["hatchling"]
@@ -37,19 +54,11 @@ exclude = ["docs/"]
 [tool.hatch.build.targets.sdist]
 exclude = ["docs/"]
 
-# [build-system]
-# requires = ["setuptools>=64", "numpy>=2.4.0"]
-# build-backend = "setuptools.build_meta"
+[tool.pydoclint]
+style = "sphinx"
+check-style-mismatch = true
+exclude = "(.venv|helpers*|docs|tests)"
+native-mode-noqa-location = "definition"
 
-# [tool.cibuildwheel]
-# build = "cp312-*"          # only CPython 3.12, matching your requires-python
-
-# [tool.cibuildwheel.linux]
-# archs = ["x86_64", "aarch64"]
-# environment = { CC = "gcc" }
-
-# [tool.cibuildwheel.macos]
-# archs = ["x86_64", "arm64"]
-
-# [tool.cibuildwheel.windows]
-# # msvc is the default compiler on Windows, no extra config needed
+[tool.ruff]
+src = ["."]

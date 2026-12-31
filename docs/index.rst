@@ -23,7 +23,7 @@ please `contact me`_ or `open a new issue`_ in the code's repository.
 
 
 .. _contact me: mailto:gabrielperren@gmail.com
-.. _open a new issue: https://github.com/Gabriel-p/asteca/issues/new
+.. _open a new issue: https://github.com/asteca/ASteCA/issues/new
 
 
 Attribution & License
@@ -47,12 +47,12 @@ using the following BibTeX entry:
        month = "04",
    }
 
-**ASteCA** is free software made available under the MIT License. For details
-see the `LICENSE`_.
+Copyright 2024-2026 Gabriel I Perren. **ASteCA** is free software made available
+under the GNU General Public License v3.0. For details see the `LICENSE`_.
 
 
 .. _stellar clusters: https://en.wikipedia.org/wiki/Star_cluster
-.. _LICENSE: https://github.com/asteca/ASteCA/blob/master/LICENSE.txt
+.. _LICENSE: https://github.com/asteca/ASteCA/blob/main/LICENSE.txt
 
 
 TOC

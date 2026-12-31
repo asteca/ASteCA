@@ -1,0 +1,724 @@
+.. _sampler_module:
+
+Sampler module
+##############
+
+The :py:class:`asteca.Sampler` class estimates the fundamental parameters of an
+observed cluster. It takes a calibrated :py:class:`asteca.Synthetic` object, which
+generates the synthetic clusters, compares them to the observed cluster with the
+:ref:`plr` (see :ref:`sampler_lkl`), and samples the posterior distribution of the
+parameters (given their priors).
+
+The method is a Sequential Monte Carlo (SMC) sampler adapted from the `pocoMC`_
+package (see :ref:`sampler_method`). To use a different likelihood or distance, or a
+different sampler, see :ref:`own_lkl_sampler`.
+
+
+.. _sampler_priors:
+
+Defining and running
+====================
+
+The calibrated :py:class:`asteca.Synthetic` object and a dictionary of priors are given
+to the :py:class:`asteca.Sampler` constructor. The parameters not included in the
+priors, keep the default values of the ``synthcl`` object:
+
+.. code-block:: python
+
+    # These priors will fit the metallicity, age, distance modulus and extinction of the
+    # cluster using a uniform distribution in the given range. The rest of the
+    # parameters will keep their default values
+    priors = {
+        "met": (0.01, 0.02),
+        "loga": (7.0, 9.5),
+        "dm": (8.0, 10.5),
+        "Av": (0.0, 2.0),
+    }
+
+    # Create the sampler object (synthcl is the calibrated Synthetic object)
+    sampler = asteca.Sampler(synthcl, priors)
+
+    # Run the sampler with the default settings
+    sampler.run()
+
+The target is to reach the posterior and obtain ``ess_unique`` of at least
+``n_total`` (see :ref:`sampler_stop`). If needed, calling
+:py:meth:`asteca.Sampler.run` again with a larger ``n_total`` continues the run.
+
+Each parameter prior is either:
+
+- ``(min, max)``: limits of a uniform distribution, or
+- ``(distribution, min, max)``: a frozen continuous distribution of `scipy.stats`_
+  truncated to ``[min, max]``
+
+Both forms can be mixed. This example assumes that the isochrones were loaded
+with ``z_to_FeH`` and cover the specified age and metallicity ranges.
+
+.. code-block:: python
+
+    from scipy import stats
+
+    R_GC = 8.2  # Example Galactocentric radius in kpc
+    mixed_priors = {
+        # Uniform distributions for the loga, dm, and Av parameters
+        "loga": (6.0, 10.1),
+        "dm": (11.2, 11.6),
+        "Av": (0.0, 5.0),
+        # Normal prior for the [Fe/H], expected to decrease with Galactocentric radius
+        "met": (stats.norm(loc=-0.06 * (R_GC - 8.2), scale=0.15), -1.0, 0.5),
+        # Half-normal prior that favors small differential reddening values
+        "DR": (stats.norm(loc=0.0, scale=1.0), 0.0, 5.0),
+    }
+
+
+
+
+.. _sampler_summary:
+
+Results
+=======
+
+After a run, the ``sampler`` object stores the number of iterations (``n_iter``)
+and likelihood calls (``n_calls``), the estimated log normalizing constant
+(``logz``), and whether ``max_time`` stopped the run
+(``timed_out``).
+
+Use ``samples, weights = sampler.posterior()`` to retrieve the samples and their
+importance weights. Pass ``resample=True`` for equally weighted samples.
+
+The ``logz`` constant estimates :math:`\log\int \pi(\theta)L(\theta)\,d\theta`,
+where :math:`\pi` is the normalized prior and :math:`\log L` is the relative
+log-likelihood used by the sampler, including the no-overlap penalties and
+division by the likelihood temperature (see :ref:`plr`).
+
+.. note::
+
+    Compare ``logz`` values only for the same observed stars, bands, binning,
+    likelihood definition, normalization and temperature. Differences between these
+    scores do not in general give log Bayes factors for the original Poisson model.
+
+The fitted parameters and their uncertainties are returned by
+:py:meth:`asteca.Sampler.summary`. This method returns the median, mean,
+main mode, standard deviation, and 16th and 84th percentiles of each fitted parameter, as
+dictionaries. It also returns the same statistics for the mean extinction of the cluster
+stars (``A_mean``, see :ref:`mean_extinction`), the effective sample size of the
+posterior (``ess_unique``), the goodness of fit of the posterior medians (``D`` and
+``D_std``), and the best solution found (``best_params``).
+
+.. code-block:: python
+
+    # Get the summary of the fitted parameters and their uncertainties
+    summ = sampler.summary()
+
+    # Print the median and standard deviation of the posterior samples
+    print(summ["median"], summ["std"])
+
+    # Print the effective sample size of the posterior samples
+    print(summ["ess_unique"])
+
+    # Print the goodness of fit parameter (and its standard deviation)
+    print(summ["D"], summ["D_std"])
+
+A fit with a high ``ess_unique`` can still give a poor match to the observed cluster.
+To assess whether the fitted synthetic cluster is a good representation of the
+observed one, the goodness of fit :math:`D` is computed (see :ref:`goodness_of_fit`).
+
+See the :ref:`paramfit_sampler_ntbk` tutorial for a complete example.
+
+Once the run is completed, the ``sampler`` object can be used to derive the stellar
+masses, binary fraction, blue stragglers and cluster masses of the observed cluster,
+via the :py:meth:`Synthetic.derive_properties() <asteca.Synthetic.derive_properties>`
+method:
+
+.. code-block:: python
+
+    # Derive the stellar masses, binary fraction, blue stragglers and cluster masses
+    props = synthcl.derive_properties(sampler)
+
+See :ref:`post_process_parameters` for a description of these properties.
+
+
+
+.. _mean_extinction:
+
+Mean extinction
+---------------
+
+When the differential reddening ``DR`` is fitted, ``Av`` is the *minimum* extinction
+of the cluster stars and ``Av + DR`` the maximum (see :ref:`dr_models`). The observed
+CMD constrains the mean extinction of the stars much better than its split into
+``Av`` and ``DR``: a ``DR`` that is too large is compensated by an ``Av`` that is too
+low, so the posteriors of both parameters are anti-correlated. Internal tests showed
+that fitting ``DR`` to simulated clusters generated with ``DR=0`` gave a spurious ``DR``
+of about ``0.2`` (larger for clusters with few stars) and an ``Av`` about ``0.1`` mag
+too low, while the mean extinction was unbiased.
+
+The mean extinction of a cluster is:
+
+.. math::
+
+    \langle A\rangle = A_V + \bar{f}\,DR
+
+where :math:`\bar{f}` is the mean fraction of ``DR`` received by the stars, which
+depends on the differential reddening model: ``0.5`` for ``foreground`` and ``0.375``
+for ``internal`` (the means of the distributions of the fractions :math:`f` described
+in :ref:`dr_models`). When ``DR`` is fitted, this is
+a more robust value to report than ``Av``.
+
+Its statistics are returned by :py:meth:`asteca.Sampler.summary` in the ``A_mean``
+key (``median, mean, mode, std, p16, p84``), using the differential reddening model
+of the run:
+
+.. code-block:: python
+
+    summ = sampler.summary()
+    # Prints a dictionary with the median, mean, mode, std, 16th and 84th percentiles
+    # of the mean extinction
+    print(summ["A_mean"])
+
+
+
+
+
+
+.. _goodness_of_fit:
+
+Goodness of fit
+===============
+
+The sampler reports the CMD overlap statistic and its estimated scatter at
+the posterior medians in ``summ["D"]`` and ``summ["D_std"]``. Values near zero
+indicate close agreement, negative values can occur through sampling fluctuations.
+
+See :ref:`gof_definition` for the definition and interpretation of ``D`` and ``D_std``.
+
+
+.. note::
+
+    :py:meth:`asteca.Sampler.run` estimates :math:`D` and :math:`D_{std}`
+    automatically at the end of every fit, for the synthetic cluster generated with the
+    posterior medians. They are returned as ``D`` and ``D_std`` by
+    :py:meth:`asteca.Sampler.summary`.
+
+    To assess any other synthetic cluster (e.g.: the one generated with the best fit
+    parameters), use the :py:meth:`asteca.Synthetic.goodness_of_fit` method:
+
+    .. code-block:: python
+
+        best_fit_params = summ["best_params"]
+        D, D_std = synthcl.goodness_of_fit(best_fit_params)
+
+    It generates the synthetic cluster with ``best_fit_params`` and compares it with
+    the observed cluster used to calibrate the :obj:`synthcl` object (see
+    :ref:`synthetic_observed`).
+
+
+
+
+
+
+
+.. _own_lkl_sampler:
+
+Using your own likelihood and sampler
+=====================================
+
+The :py:class:`asteca.Sampler` class uses a fixed likelihood (see :ref:`plr`). To use
+a different likelihood or distance, or a sampler of your own choosing, generate the
+synthetic clusters with :py:meth:`asteca.Synthetic.generate` and compare them with the
+observed cluster using your own function.
+
+For samplers that evaluate many models at once, pass one array per parameter.
+This returns a :ref:`batch <ref_generate_batch>` even when only one model
+remains after filtering.
+
+.. code-block:: python
+
+    # Calibrate the synthetic cluster with the observed cluster
+    synthcl.calibrate(my_cluster)
+
+    # Define the parameters to fit and their order in the array of models
+    names = ["loga", "dm", "Av"]
+
+    def my_likelihood(x):
+        # 'x' is an array of shape (N_models, N_params)
+
+        # Generate the synthetic clusters of all the models at once
+        synth_list = synthcl.generate(dict(zip(names, x.T)))
+
+        # Compute the likelihood of each synthetic cluster with respect to the observed
+        # cluster, using the user's function 'my_lkl()'
+        lkl = np.array([my_lkl(my_cluster, synth) for synth in synth_list])
+
+        return lkl
+
+where ``my_lkl()`` is the user's function comparing the observed cluster with a
+synthetic cluster, whose first rows are ``[mag, color, (color2)]`` (see
+:ref:`ref_generate_synth`). The  ``my_likelihood`` function can then be used by
+the user's chosen sampler, which can be any package that takes a likelihood function
+and a prior distribution.
+
+The :ref:`paramfit_external_ntbk` tutorial shows how to define a distance for
+`pyABC`_ and a likelihood for `emcee`_ using the same observed cluster and priors.
+
+
+
+
+
+
+
+
+Technical details
+=================
+
+This section describes the internals of the sampler and of its likelihood.
+
+
+.. _sampler_method:
+
+Method
+------
+
+The method shipped with :py:class:`asteca.Sampler` is Sequential Monte Carlo (SMC),
+which moves a set of particles from the prior to the posterior by slowly increasing the
+weight given to the likelihood, with persistent sampling (`Karamanis & Seljak 2025`_).
+
+The implementation is adapted from the
+`pocoMC`_ package (`Karamanis et al. 2022a`_, `2022b`_), keeping only the parts used
+here: bounded priors, persistent sampling, and MCMC moves whose proposals use a
+Student-t distribution fitted to the particles in each iteration. The normalizing flow
+of pocoMC, i.e.: the preconditioning of Preconditioned Monte Carlo, is not included (on
+a CPU it is slow to train, and it gave the same results for this problem), so this is
+not Preconditioned Monte Carlo but the SMC sampler that pocoMC runs with
+``precondition=False``, with three changes: a different MCMC proposal, which fixes a
+bug of pocoMC's Student-t fit and explores separate modes better, and two changes that
+keep the posterior from resting on a few points copied many times: a minimum number of
+MCMC steps in each iteration (see :ref:`sampler_moves` for both), and a stopping rule
+that counts only distinct points (see :ref:`sampler_stop`).
+
+The cloud-in-cell binning of the likelihood (see :ref:`ref_binning`), the minimum
+number of MCMC steps and the stopping rule were selected with fits of random UCC
+clusters: compared with an integer binning (one bin per star) and with the MCMC move
+and the stopping rule of pocoMC, every run has at least ~250 distinct posterior points,
+against a median of ~120 before.
+
+
+Faster runs
+-----------
+
+The particles are evaluated in batches. With `numba <https://numba.pydata.org/>`__
+installed, the synthetic clusters of a batch and their log-likelihoods are obtained in
+a single compiled call, which removes the Python overhead of each model (the gain is
+largest for clusters with few stars). The results are the same, except that the
+log-likelihoods differ by about ``1e-13`` without numba (the lnGamma function is
+evaluated with scipy instead of the C library): the samples are in practice the same,
+and their weights equal to that precision.
+
+.. important::
+
+    **Without numba there is no speedup**: the synthetic clusters are generated and
+    evaluated one at a time. The code works the same in both cases.
+
+The models of each batch are also distributed among numba's threads: each thread
+generates the synthetic clusters of its models and evaluates their log-likelihoods,
+which also speeds up clusters with many stars, where the cost of each model is
+dominated by the actual computation.
+
+The number of threads is set with the
+``n_threads`` argument (ignored if numba is not installed). By default
+(``n_threads=None``) numba's own setting is used, which is one thread per logical CPU.
+With ``n_threads=1`` the models are evaluated serially.
+
+.. code-block:: python
+
+    # Evaluate the models in four threads
+    sampler = asteca.Sampler(synthcl, priors, n_threads=4)
+
+If several fits are run at the same time, give each one a fraction of the CPU cores
+so that they do not compete for them. Each thread needs several models per batch to
+be used efficiently, so ``n_active`` (the size of the batches) should be larger than
+the number of threads.
+
+
+.. _sampler_temperature:
+
+Temperature
+-----------
+
+The sampler divides the relative log pseudo-likelihood (see :ref:`plr`) by the
+``temperature``. A value of ``1`` leaves the score unchanged, while
+values larger than ``1`` widen the posterior by a factor of about
+``sqrt(temperature)``.
+
+Why use a temperature larger than ``1``? The synthetic clusters are only an
+approximation of a real cluster, and for clusters with many members a ``temperature`` of
+``1`` gives uncertainties that are too small: sources of uncertainty that are not
+included in the likelihood, such as the random sampling of the synthetic clusters or the
+mismatch between the models and the observed data, dominate in this case. For clusters
+with few members, on the other hand, values larger than ``1`` give uncertainties that
+are too large and worse fits.
+
+With ``temperature="auto"`` (the default) the value is selected from the number
+:math:`N` of stars in the observed cluster with valid photometry (the ``N_stars_obs``
+value shown by :py:meth:`asteca.Synthetic.calibrate`, which is also the number of stars
+of the synthetic clusters):
+
+============================  ===============
+:math:`N`                     ``temperature``
+============================  ===============
+:math:`N \leq 150`            1
+:math:`150 < N \leq 400`      2
+:math:`N > 400`               4
+============================  ===============
+
+If a second color is defined these values are doubled. The likelihood adds one Hess
+diagram per color, and since both diagrams share the magnitude its range doubles: with
+the values above the posteriors would be too narrow. With the doubled values the fits
+of simulated clusters recover the coverage obtained with a single color, while an
+independent second color (e.g.: ``U-B`` added to ``B-V``) still reduces the errors in
+``loga, dm, met`` by about half.
+
+If at most two parameters are fitted and :math:`N \leq 150`, the values are also
+doubled. The rule was calibrated fitting about five parameters (``loga, dm, Av, met,
+DR``), whose correlations (e.g.: of the age with the distance, the extinction and the
+metallicity) widen the posterior of each one. 
+
+This is a **heuristic rule**, not derived from first principles. The values were set on
+simulated clusters and checked on real clusters on a set of 100 simulated clusters with
+40 to 2500 stars, fitting two to seven parameters.
+
+
+
+
+
+.. _sampler_moves:
+
+MCMC move
+---------
+
+The sampler maps the bounded parameters to unbounded coordinates :math:`u` using
+a probit transform followed by rescaling. At each iteration it fits a Student-t
+distribution with three degrees of freedom, location :math:`\mu` and scale matrix
+:math:`S` to the weighted particles. It then resamples ``n_active`` particles.
+
+At each MCMC step, each particle independently chooses one of two proposals.
+In both, :math:`LL^\top = S` and :math:`z` is a standard normal vector.
+
+- **Preconditioned Crank–Nicolson (pCN, 75%)**.
+  :math:`u' = \mu + \sqrt{1-\sigma^2}(u-\mu) + \sigma\sqrt{s}\,Lz`.
+  The scale :math:`s \sim \mathrm{InvGamma}(3/2, 3/2)` is drawn independently
+  of the current position at each step. For fixed :math:`s`, the proposal is
+  reversible with respect to :math:`\mathcal{N}(\mu, sS)`.
+- **Local random walk (25%)**. :math:`u' = u + 0.2\,Lz`.
+  These smaller steps can help particles explore narrow modes.
+
+For fixed proposal parameters, both Metropolis–Hastings steps preserve the
+tempered posterior. During the move, the sampler adjusts the pCN
+step size :math:`\sigma` to target a mean acceptance probability of 0.234
+across both proposals.
+
+The sampler monitors the mean log-density of the tempered posterior in
+transformed coordinates, ``beta * logl + logp + logdetj``. Here ``beta`` is the
+current inverse temperature and ``logdetj`` is the log-Jacobian of the inverse
+transform. The move normally ends when this mean fails to exceed its previous
+maximum for several steps or after :math:`10m` steps, where
+:math:`m = \max(1,\lfloor d/2\rfloor)` for :math:`d` fitted parameters.
+
+To reduce duplicate samples, the sampler extends the move if needed to reach
+a common minimum step count. The aim is to keep the probability of rejecting
+every proposal at or below 5%, assuming independent steps with a constant
+acceptance probability equal to the mean so far. The hard limit of :math:`30m`
+steps takes precedence over this minimum.
+
+With ``verbose=2`` or higher, ``unmoved`` reports the fraction of particles
+that end each move at their starting parameter values. :py:meth:`asteca.Sampler.run`
+warns only if the last move reached the hard limit with more than 10% of the
+particles unmoved.
+
+Choosing the step count during the move falls outside the consistency proof
+of `Beskos et al. (2016) <https://doi.org/10.1214/15-AAP1113>`_. Tests with
+known posteriors showed small biases near prior limits.
+
+
+
+
+.. _sampler_stop:
+
+Stopping rule
+-------------
+
+The sampler stops when the inverse temperature reaches :math:`\beta = 1` and
+the effective sample size of distinct posterior points (``ess_unique``) reaches
+``n_total`` (default ``256``). It combines the importance weights from all iterations,
+summing the weights of identical points before computing the ESS.
+
+Each call to :py:meth:`asteca.Sampler.run` has two limits on the number of SMC
+iterations. These limits allow for slower fits while preventing a stalled run
+from continuing indefinitely.
+
+* **Before reaching the posterior** (:math:`\beta < 1`), the limit is **200**
+  iterations. Typical fits take 15–25 iterations in this phase, or around 50
+  when the likelihood is nonzero over only a small part of the prior.
+* **At the posterior** (:math:`\beta = 1`), the limit is **40** iterations.
+  With ``n_total=256``, the sampler needed at most 7 iterations in this phase
+  across 280 fits of 140 mock clusters and at most 17 in a test of 50 UCC
+  clusters.
+
+If either limit or ``max_time`` stops the run early, the sampler issues a warning.
+Before reaching the posterior, estimates rely on reweighted samples from a
+tempered distribution and can be strongly biased. At the posterior, the ESS
+falls short of the requested target. Calling :py:meth:`asteca.Sampler.run` again
+continues from the current state with fresh iteration and time budgets.
+
+If :math:`W_j` is the sum of the normalized weights at distinct point :math:`j`,
+the Kish effective sample size is :math:`1 / \sum_j W_j^2`. It measures how
+concentrated the weights are. Distinct points can still be correlated through
+resampling and MCMC moves, so this value cannot tell you how many independent
+draws you have. A run can reach its target while missing an entire posterior
+mode. Increasing ``n_total`` alone may only refine the modes already found.
+
+
+
+
+
+
+
+.. _sampler_lkl:
+
+Likelihood
+----------
+
+The likelihood compares the observed and synthetic clusters through their
+`Hess diagrams <https://en.wikipedia.org/wiki/Hess_diagram>`_
+(the color-magnitude diagram split into cells). The observed cluster and its Hess
+diagram are obtained when the ``synthcl`` object is calibrated with
+:py:meth:`asteca.Synthetic.calibrate`.
+
+
+.. _ref_binning:
+
+Binning
+~~~~~~~
+
+The cells are defined from the observed photometry when the ``synthcl`` object is
+calibrated. The number of bins in magnitude and in each color is set from Knuth's rule
+(see `Choosing Histogram Bins
+<https://docs.astropy.org/en/stable/visualization/histogram.html>`_ in the astropy
+documentation): twice the number of bin edges it returns. The bins have equal widths
+and span the observed range of each dimension.
+Knuth's rule alone is too coarse for a CMD. On mock clusters, doubling the edge count
+reduced the errors of the fitted parameters significantly.
+
+The stars are counted in the cells with
+`cloud-in-cell binning <https://doi.org/10.1016/0021-9991%2869%2990058-8>`_,
+for both the observed and the synthetic clusters: each star is split among the four
+cells whose centers surround it, with bilinear weights (the fraction of a cell-sized
+square centered on the star that falls on each cell). Weight outside the diagram
+is discarded. The counts are real numbers that
+change continuously with the positions of the stars, so the likelihood has no steps from
+the binning (with integer counts it changes in steps as the synthetic stars cross the
+edges of the cells).
+
+A smoother likelihood is easier to sample (see :ref:`sampler_moves`) compared with
+integer counts. Other sources of steps in the likelihood remain: the age and metallicity
+nodes of the isochrones, and the stars that cross the maximum magnitude.
+
+
+
+
+
+.. _plr:
+
+Poisson likelihood ratio
+~~~~~~~~~~~~~~~~~~~~~~~~
+
+**ASteCA** uses a smoothed approximation to the likelihood of
+`Tremmel et al (2013)`_. Their Eq. (10) assumes integer Poisson counts. For equal
+observed and simulated volumes in each bin (:math:`v_{i,j}=1`), the likelihood
+of the observed counts :math:`n_i` given the synthetic counts :math:`m_i` is
+
+.. math::
+
+    p(\mathbf{n}\mid\mathbf{m}) =
+    \prod_i \frac{\Gamma(n_i+m_i+\tfrac12)}
+    {2^{n_i+m_i+\tfrac12}\,n_i!\,\Gamma(m_i+\tfrac12)}.
+
+Up to terms that depend only on the observed histogram, the log-likelihood is
+:math:`\ell - M\log 2`, where :math:`M=\sum_i m_i` and
+
+.. math::
+
+    \ell = \sum_{i:n_i>0} \left[
+    \log\Gamma(n_i+m_i+\tfrac12) - \log\Gamma(m_i+\tfrac12)
+    \right].
+
+**ASteCA** evaluates :math:`\ell` using :ref:`cloud-in-cell counts <ref_binning>`
+from all Hess diagrams. Each star can contribute to several bins, so the counts
+are fractional and neighboring bins can be correlated. The sampler therefore
+uses :math:`\ell` as a log pseudo-likelihood.
+
+**ASteCA** defines the distance :math:`d` using two scores for the observed cluster.
+The reference score :math:`\ell_{\rm ref}` is obtained by comparing the observed
+cluster with itself (:math:`m_i=n_i` for every bin). The no-overlap score
+:math:`\ell_0` is obtained when no bin contains both observed and synthetic
+weight, i.e. :math:`n_i m_i=0` for every bin in every diagram.
+
+The distance depends on whether the synthetic cluster overlaps the observed one.
+
+.. math::
+
+    d = \begin{cases}
+        \dfrac{\ell_{\rm ref}-\ell}{\ell_{\rm ref}-\ell_0}
+            & \text{some overlap}, \\[10pt]
+        1 + \left(\dfrac{\tilde G_{\rm obs}-\tilde G_{\rm syn}}{\Delta G}\right)^2
+          + \left(\dfrac{\tilde C_{\rm obs}-\tilde C_{\rm syn}}{\Delta C}\right)^2
+            & \text{nonempty, no overlap}, \\[10pt]
+        10  & \text{empty synthetic cluster}.
+    \end{cases}
+
+An exact match gives :math:`d=0`. Small negative distances are possible because
+:math:`\ell_{\rm ref}` need not be the maximum score.
+
+All nonempty models without overlap have the same score :math:`\ell_0`. The
+second case breaks this tie using the separation between the cluster medians.
+Here :math:`\tilde G` and :math:`\tilde C` are the median magnitude and median
+first color, and :math:`\Delta G` and :math:`\Delta C` are the corresponding
+axis ranges of the observed Hess diagram. This heuristic penalty can introduce
+a discontinuity when overlap vanishes.
+:py:meth:`asteca.Sampler.run` warns if more than half of the likelihood
+evaluations have :math:`d\geq 1`.
+
+To sample the posterior distribution, **ASteCA** combines the prior with the
+likelihood :math:`L`.
+The relative log-likelihood used by the sampler at
+:ref:`temperature <sampler_temperature>` :math:`T` is defined as
+
+.. math::
+
+    \log L = -\frac{d \cdot (\ell_{\rm ref}-\ell_0)}{T}.
+
+This expression applies to all three cases defined above. Smaller
+distances correspond to higher likelihoods.
+
+
+
+
+
+
+
+.. _gof_definition:
+
+Goodness of fit
+---------------
+
+The goodness of fit is measured by the CMD overlap :math:`D` between the observed
+cluster and a synthetic cluster:
+
+.. math::
+
+    D = 1 - \frac{2\,K_{os}}{K_{oo} + K_{ss}}
+
+where :math:`K_{os}` is the mean of a Gaussian kernel over all the pairs of observed
+and synthetic stars, and :math:`K_{oo}` and :math:`K_{ss}` are its means over the pairs
+of *distinct* observed stars and of distinct synthetic stars. For two stars separated by
+:math:`(\Delta M, \Delta C)` in magnitude and color the kernel is:
+
+.. math::
+
+    k = \exp\left[-\frac{1}{4}\left(\frac{\Delta M^2}{h_M^2} +
+    \frac{\Delta C^2}{h_C^2}\right)\right]
+
+where :math:`h_M` and :math:`h_C` are the kernel widths. :math:`D` estimates the
+normalized integrated squared difference between the two smoothed CMD densities.
+This difference is zero for identical distributions and approaches one as
+overlap vanishes.
+
+:math:`D` is returned together with :math:`D_{std}`, the approximate standard deviation
+of :math:`D` for a correct model (a synthetic cluster drawn from the same distribution
+as the observed one), i.e.: the size of the fluctuations expected by chance.
+
+
+The image shows an observed cluster (blue circles) and two synthetic clusters (orange
+circles) generated with its fitted parameters, and with a distance modulus larger by 0.5
+mag (left and center plots, respectively). The right panel shows :math:`D` versus the
+distance modulus offset from the fitted value, for the same observed cluster (the
+vertical dotted line marks the offset of the center panel). Its minimum is slightly
+above ``0`` as no model is a perfect description of a real cluster.
+
+.. figure:: ../_static/cmd_overlap.webp
+    :align: center
+
+
+
+Why it is needed
+~~~~~~~~~~~~~~~~
+
+The likelihood distance :math:`d` (see :ref:`plr`) ranks synthetic clusters
+by how well they match the observed cluster. It cannot tell us *whether*
+the best match is a good one.
+
+- :math:`d` is a relative measure: it only ranks models for the *same* observed
+  cluster. Even a correct model can give :math:`d>0` due to sampling fluctuations.
+  The typical distance depends on the number of stars and the binning, so no
+  single value of :math:`d` separates good from bad fits across clusters.
+- The sampler always returns a best fit and a posterior, even when no model describes
+  the observed cluster (e.g.: the isochrones or the extinction law are not adequate for
+  it, or the member list is strongly contaminated). The likelihood gives no sign of
+  this.
+
+:math:`D` is instead an absolute measure: its values can be compared across clusters
+and against a fixed threshold.
+
+How to use its values
+~~~~~~~~~~~~~~~~~~~~~
+
+The comparison uses the magnitude and first color and requires at least 10
+stars with valid photometry in each CMD. For independent samples from the same
+distribution, the expected value of :math:`K_{oo}+K_{ss}-2K_{os}` is zero.
+The denominator also fluctuates, so :math:`D` can be biased for finite samples.
+Fluctuations are larger for smaller clusters and can make :math:`D` negative.
+Clipping negative values
+to zero would bias the estimates upwards.
+
+The two values answer different questions: :math:`D` tells how large the mismatch is,
+and :math:`D_{std}` tells whether a value that large could be due to chance. In tests
+with simulated clusters :math:`D\leq 0.25` was found to be a reasonable general
+threshold for a good fit (a stricter one can be used for clusters with many stars). A
+fit is considered poor, and a warning is shown, when :math:`D>0.25` **and**
+:math:`D>3\,D_{std}`, i.e.: when the value is above the good fit threshold and also too
+large to be a chance fluctuation of a correct model. The second condition prevents
+false alarms for clusters with few stars, where a correct model can give large values
+of :math:`D` by chance.
+
+The kernel widths set the scale at which the CMDs are compared, so the same values must
+be used for all the clusters whose :math:`D` values are compared. :math:`D` is
+dominated by the most populated regions of the CMD: sparse field contaminants barely
+affect it, but neither do mismatches in sparse regions (e.g.: a turn-off or a few
+giants).
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+.. _pocoMC: https://pocomc.readthedocs.io/
+.. _scipy.stats: https://docs.scipy.org/doc/scipy/reference/stats.html
+.. _Karamanis et al. 2022a: https://ui.adsabs.harvard.edu/abs/2022MNRAS.516.1644K
+.. _2022b: https://arxiv.org/abs/2207.05660
+.. _Karamanis & Seljak 2025: https://arxiv.org/abs/2407.20722
+.. _Tremmel et al (2013): https://ui.adsabs.harvard.edu/abs/2013ApJ...766...19T/abstract
+.. _scipy.special.gammaln: https://docs.scipy.org/doc/scipy/reference/generated/scipy.special.gammaln.html
+.. _pyABC: https://pyabc.readthedocs.io/
+.. _emcee: https://emcee.readthedocs.io/
