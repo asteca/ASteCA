@@ -47,8 +47,8 @@ using the following BibTeX entry:
        month = "04",
    }
 
-**ASteCA** is free software made available under the MIT License. For details
-see the `LICENSE`_.
+Copyright 2024-2026 Gabriel I Perren. **ASteCA** is free software made available
+under the GNU General Public License v3.0. For details see the `LICENSE`_.
 
 
 .. _stellar clusters: https://en.wikipedia.org/wiki/Star_cluster

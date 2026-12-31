@@ -7,7 +7,7 @@ Changelog
 #########
 
 
-`[v0.8.0] <https://github.com/asteca/asteca/releases/tag/v0.8.0>`__ - 2026-12-XX
+`[v0.8.0] <https://github.com/asteca/asteca/releases/tag/v0.8.0>`__ - 2026-12-31
 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
 This is a very large update, with many breaking changes and bug fixes, hence the
@@ -223,9 +223,10 @@ jump to 0.8.0. Results are not identical to previous versions for the same ``see
   ``Rad_v, e_Rad_v`` (**breaking change**); both are saved by ``to_csv()``. The
   ``N_clust_min, N_clust_max`` arguments moved from ``Cluster`` to
   ``Cluster.get_nmembers()``, the only method that uses them (**breaking change**)
+- The license changed from MIT to GPL-3.0, since ``Sampler`` includes code adapted
+  from pocoMC (GPL-3.0)
 - ``pandas`` and ``pyarrow`` are now required dependencies, and ``fast-histogram`` is
   no longer used
-- The documentation moved to https://asteca.github.io/
 - New ``show_errors`` argument of ``Synthetic.generate()``; warning for ``GAIADR3``
   with ``Rv`` different from ``3.1``; shorter warning messages
 - New tutorials cover fitting with ``Sampler``, fitting with pyABC and emcee,

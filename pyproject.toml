@@ -6,7 +6,7 @@ authors = [
     {name = "Gabriel I Perren", email = "gabrielperren@gmail.com"}
 ]
 readme = "README.md"
-license = "MIT"
+license = "GPL-3.0-only"
 keywords = ["cluster", "astrophysics"]
 classifiers = [
     "Intended Audience :: Science/Research",

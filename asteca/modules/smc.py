@@ -3,7 +3,7 @@ tempering with persistent sampling and Student-t preconditioned MCMC moves.
 
 Adapted from pocoMC v1.2.6 (https://github.com/minaskar/pocomc), Copyright 2022-Now
 Minas Karamanis (https://github.com/minaskar) and contributors, distributed under the
-GNU General Public License v3 (GPL-3.0).
+GNU General Public License v3 (GPL-3.0). Modified for ASteCA in 2026.
 
 Only the parts of pocoMC used by ASteCA are kept: bounded priors (see
 :py:class:`asteca.modules.prior.Prior`) mapped to an unbounded space with a probit
